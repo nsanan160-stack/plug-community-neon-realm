@@ -50,6 +50,22 @@
                 <button type="button" class="mode-option" data-mode="rush" aria-pressed="false"><b>ϟ</b><strong>TOKEN RUSH</strong><small>Collect before time ends</small></button>
               </div>
             </div>
+            <div class="lobby-picker">
+              <div class="picker-heading"><span>CHOOSE YOUR LOBBY</span><small>PUBLIC OR INVITE ONLY</small></div>
+              <div class="room-options">
+                <button type="button" id="public-room-button" class="room-option selected" aria-pressed="true">
+                  <b>◉</b><strong>PUBLIC LOBBY</strong><small>Play with the community</small>
+                </button>
+                <button type="button" id="create-private-room-button" class="room-option" aria-pressed="false">
+                  <b>◇</b><strong>CREATE PRIVATE</strong><small>Make an invite-only room</small>
+                </button>
+              </div>
+              <div class="invite-join-row">
+                <input id="invite-code-input" type="text" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="10-character invite code" aria-label="Private room invite code" />
+                <button type="button" id="join-private-room-button" class="secondary-button">JOIN WITH CODE</button>
+              </div>
+              <p id="room-selection-status" class="room-selection-status" aria-live="polite">Anyone can enter the public lobby.</p>
+            </div>
             <button id="start-button" class="primary-button">ENTER THE REALM <span>↗</span></button>
             <p class="microcopy">No GPS or real-world location collection · Progress saved on this device</p>
           </div>
@@ -70,6 +86,11 @@
             <div class="mobile-actions"><button id="mobile-jump" aria-label="Jump">↑</button><button id="mobile-ability" aria-label="Use ability">✦</button><button id="mobile-interact" aria-label="Interact">E</button></div>
           </div>
           <div id="network-status" class="network-status">COMMUNITY LOBBY · CONNECT WHEN YOU ENTER</div>
+          <div id="active-room-panel" class="active-room-panel hidden">
+            <small>PRIVATE ROOM · INVITE ONLY</small>
+            <strong id="active-room-code">----------</strong>
+            <button type="button" id="copy-active-invite">COPY INVITE LINK</button>
+          </div>
           <div class="desktop-help">WASD MOVE <i>·</i> SPACE JUMP <i>·</i> Q ABILITY <i>·</i> E INTERACT <i>·</i> DRAG CAMERA</div>
         </section>
 
