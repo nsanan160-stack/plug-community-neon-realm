@@ -134,6 +134,7 @@ export class Multiplayer {
         const message = result?.reason || 'Could not enter that room.';
         this.setStatus('ROOM NOT AVAILABLE');
         this.callbacks.onRoomError?.(message);
+        this.shuttingDown = true;
         socket.disconnect();
         return;
       }
