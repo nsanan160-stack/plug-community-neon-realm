@@ -52,7 +52,7 @@ function applyQuality(nextQuality = quality) {
       : (isMobileDevice ? 0.9 : 1.15);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprLimit));
   // Keep shadows off in Balanced and Performance modes; they are expensive on phones.
-  renderer.shadowMap.enabled = quality === 'high' && !isMobileDevice;
+  renderer.shadowMap.enabled = false;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   if (world.moon) world.moon.castShadow = renderer.shadowMap.enabled;
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -60,6 +60,7 @@ function applyQuality(nextQuality = quality) {
 applyQuality(quality);
 let soundOn = true;
 let ambientOn = true;
+let musicOn = true;
 let abilityRing = null;
 let lastSentRotation = 0;
 
@@ -121,15 +122,23 @@ function setMissionUI() {
 function spawnPlayer() {
   if (player) scene.remove(player);
   player = createHero(selectedHero);
-  const spawn = new THREE.Vector3(0, 0, 9.5);
-  player.position.copy(spawn);
-  scene.add(player);
+  player.position.set(0, 0, 9.5);
+  horizontalVelocity.set(0, 0, 0);
+  verticalVelocity = 0;
+  grounded = true;
   controls.cameraYaw = 0;
+  controls.cameraPitch = 0.2;
+  controls.resetInput();
+  scene.add(player);
+  camera.position.set(0, 3.8, 17);
+  cameraFocus.set(0, 1.18, 9.5);
+  camera.lookAt(cameraFocus);
   updateHeroHud();
 }
 
 function enterGame() {
   audio.start();
+  audio.setMusicEnabled(musicOn);
   spawnPlayer();
   isPlaying = true; isPaused = false;
   $('start-screen').classList.add('hidden');
@@ -165,6 +174,7 @@ function resumeGame() { isPaused = false; $('pause-screen').classList.add('hidde
 
 $('sound-toggle').addEventListener('change', (e) => { soundOn = e.target.checked; audio.setEnabled(soundOn); });
 $('ambient-toggle').addEventListener('change', (e) => { ambientOn = e.target.checked; audio.setAmbient(ambientOn); });
+$('music-toggle').addEventListener('change', (e) => { musicOn = e.target.checked; audio.setMusicEnabled(musicOn); });
 $('quality-select').addEventListener('change', (e) => {
   quality = e.target.value;
   applyQuality(quality);
@@ -262,6 +272,10 @@ function collisionMove(x, z) {
 }
 
 const moveDirection = new THREE.Vector3();
+const horizontalVelocity = new THREE.Vector3();
+const desiredCamera = new THREE.Vector3();
+const cameraFocus = new THREE.Vector3();
+const desiredFocus = new THREE.Vector3();
 const clock = new THREE.Clock();
 function tick() {
   requestAnimationFrame(tick);
@@ -292,16 +306,23 @@ function tick() {
     const cosYaw = Math.cos(controls.cameraYaw);
     moveDirection.set(cosYaw * move.x + sinYaw * move.y, 0, -sinYaw * move.x + cosYaw * move.y);
     if (moveDirection.lengthSq() > 1) moveDirection.normalize();
-    const speedBoost = selectedHero === 'nostalgia' && abilityTime > 0 ? 2.85 : selectedHero === 'soha' && abilityTime > 0 ? 1.75 : 1;
+    const speedBoost = selectedHero === 'nostalgia' && abilityTime > 0 ? 1.65 : selectedHero === 'soha' && abilityTime > 0 ? 1.32 : 1;
     const speed = 5.25 * speedBoost;
-    if (move.moving) {
-      const dx = moveDirection.x * speed * delta, dz = moveDirection.z * speed * delta;
-      const nextX = player.position.x + dx;
-      if (collisionMove(nextX, player.position.z)) player.position.x = nextX;
-      const nextZ = player.position.z + dz;
-      if (collisionMove(player.position.x, nextZ)) player.position.z = nextZ;
-      player.rotation.y = Math.atan2(-moveDirection.x, -moveDirection.z);
+    const magnitude = move.magnitude ?? (move.moving ? 1 : 0);
+    const response = 1 - Math.exp(-(move.moving ? 12.5 : 16.5) * delta);
+    horizontalVelocity.x += (moveDirection.x * speed * magnitude - horizontalVelocity.x) * response;
+    horizontalVelocity.z += (moveDirection.z * speed * magnitude - horizontalVelocity.z) * response;
+    if (move.moving && moveDirection.lengthSq() > 0.001) {
+      const facing = Math.atan2(-moveDirection.x, -moveDirection.z);
+      const difference = Math.atan2(Math.sin(facing - player.rotation.y), Math.cos(facing - player.rotation.y));
+      player.rotation.y += difference * (1 - Math.exp(-10.5 * delta));
     }
+    const nextX = player.position.x + horizontalVelocity.x * delta;
+    if (collisionMove(nextX, player.position.z)) player.position.x = nextX;
+    else horizontalVelocity.x = 0;
+    const nextZ = player.position.z + horizontalVelocity.z * delta;
+    if (collisionMove(player.position.x, nextZ)) player.position.z = nextZ;
+    else horizontalVelocity.z = 0;
     if (controls.consume('jump') && grounded) { verticalVelocity = 8.5; grounded = false; audio.jump(); }
     if (controls.consume('ability')) useAbility();
     const target = getTarget();
@@ -315,7 +336,7 @@ function tick() {
     }
     player.position.x = THREE.MathUtils.clamp(player.position.x, -86, 86);
     player.position.z = THREE.MathUtils.clamp(player.position.z, -86, 86);
-    animateHero(player, delta, move.moving, abilityTime > 0);
+    animateHero(player, delta, Math.hypot(horizontalVelocity.x, horizontalVelocity.z), abilityTime > 0);
 
     world.tokens.forEach((token) => {
       if (!token.userData.collected && Math.hypot(token.position.x - player.position.x, token.position.z - player.position.z) < 1.18 && Math.abs(token.position.y - player.position.y) < 1.8) collectToken(token);
@@ -334,17 +355,19 @@ function tick() {
     multiplayer.update(delta, selectedHero);
   }
 
-  if (player) {
+  if (player && !isPaused) {
     const distance = controls.cameraDistance;
     const pitch = controls.cameraPitch;
     const horizontal = Math.cos(pitch) * distance;
-    const desired = new THREE.Vector3(
+    desiredCamera.set(
       player.position.x + Math.sin(controls.cameraYaw) * horizontal,
       player.position.y + 2.1 + Math.sin(pitch) * distance,
       player.position.z + Math.cos(controls.cameraYaw) * horizontal
     );
-    camera.position.lerp(desired, Math.min(1, delta * 5.5));
-    camera.lookAt(player.position.x, player.position.y + 1.18, player.position.z);
+    camera.position.lerp(desiredCamera, 1 - Math.exp(-7.5 * delta));
+    desiredFocus.set(player.position.x, player.position.y + 1.18, player.position.z);
+    cameraFocus.lerp(desiredFocus, 1 - Math.exp(-11.5 * delta));
+    camera.lookAt(cameraFocus);
   }
   if (!isPaused) renderer.render(scene, camera);
 }
