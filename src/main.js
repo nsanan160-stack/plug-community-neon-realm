@@ -8,7 +8,7 @@ import './style.css';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game-canvas');
-const isMobileDevice = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 700;
+const isMobileDevice = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 700 || (navigator.hardwareConcurrency || 8) <= 4;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isMobileDevice, alpha: false, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -277,11 +277,15 @@ const horizontalVelocity = new THREE.Vector3();
 const desiredCamera = new THREE.Vector3();
 const cameraFocus = new THREE.Vector3();
 const desiredFocus = new THREE.Vector3();
-const clock = new THREE.Clock();
-function tick() {
+let previousFrameTime = 0;
+let elapsed = 0;
+function tick(now = performance.now()) {
   requestAnimationFrame(tick);
-  const delta = Math.min(clock.getDelta(), 0.04);
-  const elapsed = clock.elapsedTime;
+  if (document.hidden) { previousFrameTime = now; return; }
+  if (now - previousFrameTime < (1000 / 60) - 1) return;
+  const delta = Math.min((now - previousFrameTime) / 1000, 0.04);
+  previousFrameTime = now;
+  elapsed += delta;
   // The title and pause screens use a still world. Only animate scene objects during play.
   if (isPlaying && !isPaused) {
     world.central.rotation.y += delta * 0.18;
