@@ -46,15 +46,35 @@ Collected token IDs and mission progress are stored in this browser with `localS
 
 The ambience and effects are synthesized with the Web Audio API at runtime. No copyrighted soundtrack or third-party audio files are bundled. Audio begins after the player presses Enter the Realm, as required by browser autoplay policies.
 
-## Multiplayer (live community lobby)
+## Multiplayer (persistent shared lobby)
 
-Production multiplayer runs through a Socket.IO WebSocket function deployed with the Vercel website. Players who enter the game join the same public lobby. The lobby shares each player's selected hero, position and facing direction; it also sends the live player count and removes avatars when players disconnect.
+The game uses a Socket.IO server in `server/` to maintain one shared player lobby. It relays selected heroes, avatar positions and facing direction, sends the current roster and player count, and removes disconnected players. Remote avatars are smoothly interpolated and animated.
 
-No separate multiplayer URL is required in production. The client connects to `/api/realtime` on the same website and uses WebSocket transport directly. The client automatically reconnects if a WebSocket is closed or the Vercel function reaches its maximum connection duration.
+The multiplayer server must run as one persistent Node.js service. Do not host this in-memory player registry as a stateless/serverless function: separate function instances do not share their connected-player maps.
+
+### Production hosting
+
+Deploy the `server/` directory as a persistent Node service (Railway is the current deployment target):
+
+- Root directory: `server`
+- Install/build command: `npm install`
+- Start command: `npm start`
+- Health check: `/health`
+- Environment variable: `ALLOWED_ORIGIN=https://plug-community-neon-realm.vercel.app`
+
+After the service is deployed, copy its public HTTPS URL. In Vercel, add this environment variable to the frontend project:
+
+```bash
+VITE_MULTIPLAYER_URL=https://YOUR-REALTIME-SERVICE
+```
+
+Redeploy the frontend after setting the variable. The browser will connect to the service over Socket.IO WebSockets. The client retries automatically after network interruptions.
+
+Keep the multiplayer service at one replica for this in-memory lobby. Horizontal scaling requires a shared Redis adapter/store before increasing the replica count. The lobby is limited to 24 simultaneous players per server process.
 
 ### Local multiplayer development
 
-Run the standalone Node server in a second terminal:
+In one terminal, start the realtime server:
 
 ```bash
 cd server
@@ -62,19 +82,15 @@ npm install
 npm start
 ```
 
-Create `.env.local` in the project root:
+In the project root, create `.env.local`:
 
 ```bash
 VITE_MULTIPLAYER_URL=http://localhost:3001
 ```
 
-Start Vite with `npm run dev`. For production, leave `VITE_MULTIPLAYER_URL` unset: the client will use the Vercel WebSocket endpoint automatically.
+Then run the Vite frontend with `npm run dev`.
 
-### Hosting boundaries
-
-Vercel supports WebSocket connections on Functions. Each open connection is pinned to one function instance, but separate instances do not automatically share the in-memory lobby roster. This implementation is intended for a small shared community lobby; a larger public launch needs a shared Redis adapter/store for cross-instance presence and broadcasts. The Hobby plan also limits an individual function invocation to a finite duration, so clients reconnect automatically rather than holding one socket forever.
-
-This is position-and-avatar multiplayer, not a competitive server-authoritative game: it does not yet include user accounts, private rooms, chat, anti-cheat, server-side movement validation, or synchronized mission/token progress. Do not use local browser progress as a source of shared competitive state.
+This is avatar-presence multiplayer, not a competitive authoritative game: it does not yet include accounts, private rooms, in-game chat, anti-cheat, server-side movement physics, or shared mission/token progress. Mission progress remains local to each browser.
 
 ## Deploy the frontend to Vercel
 
