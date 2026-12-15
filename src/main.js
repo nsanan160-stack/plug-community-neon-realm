@@ -29,6 +29,10 @@ const storageKey = 'plug-neon-realm-save-v1';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch { saved = {}; }
 let selectedHero = HEROES[saved.heroId] ? saved.heroId : 'natalisko';
+let selectedMode = ['story', 'roam', 'rush'].includes(saved.mode) ? saved.mode : 'story';
+let rushSecondsLeft = 120;
+let rushCollected = 0;
+let rushFinished = false;
 let player = null;
 let missionStage = Math.max(0, Math.min(4, Number(saved.missionStage) || 0));
 let collectedIds = new Set(Array.isArray(saved.collectedIds) ? saved.collectedIds : []);
@@ -75,8 +79,33 @@ for (const token of world.tokens) {
 }
 
 function persist() {
-  try { localStorage.setItem(storageKey, JSON.stringify({ heroId: selectedHero, missionStage, collectedIds: [...collectedIds] })); } catch { /* private browsing may disable storage */ }
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({
+      heroId: selectedHero,
+      mode: selectedMode,
+      missionStage,
+      collectedIds: [...collectedIds]
+    }));
+  } catch { /* private browsing may disable storage */ }
 }
+
+function setMode(mode) {
+  if (!['story', 'roam', 'rush'].includes(mode)) return;
+  selectedMode = mode;
+  document.querySelectorAll('.mode-option').forEach((el) => {
+    const active = el.dataset.mode === selectedMode;
+    el.classList.toggle('selected', active);
+    el.setAttribute('aria-pressed', String(active));
+  });
+  const pauseSelector = $('pause-mode-select');
+  if (pauseSelector) pauseSelector.value = selectedMode;
+  persist();
+}
+
+document.querySelectorAll('.mode-option').forEach((button) => {
+  button.addEventListener('click', () => setMode(button.dataset.mode));
+});
+setMode(selectedMode);
 
 function setHero(id) {
   selectedHero = id;
@@ -102,21 +131,57 @@ function updateHeroHud() {
   $('ability-state').textContent = abilityState;
 }
 
+function formatTimer(seconds) {
+  const total = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
 function setMissionUI() {
-  const steps = [
-    ['Find Nostalgia at the Memory Archive', 'Follow the cyan beacon to the west side of the plaza.', 0],
-    ['Meet Soha at the Volt Garage', 'The pink beacon marks the garage on the east side.', 1],
-    ['Collect 5 Plug tokens', `You have ${tokenCount} of 5. Look for golden sparks around the city.`, Math.min(5, tokenCount) / 5],
-    ['Activate the Sky Relay', 'Return to the glowing crystal in the central plaza.', 3],
-    ['Meet Natalisko at the Royal Palace', 'The Queen is waiting at the palace in the north.', 4]
-  ];
-  const step = missionStage >= 4 ? ['The Neon Realm is awake', 'Explore the city and collect the remaining Plug tokens.', 4] : steps[missionStage];
-  $('quest-title').textContent = step[0];
-  $('quest-hint').textContent = step[1];
-  $('quest-progress-fill').style.width = missionStage === 2 ? `${(tokenCount / 5) * 100}%` : `${missionStage / 4 * 100}%`;
+  let modeLabel = '';
+  let title = '';
+  let hint = '';
+  let progress = 0;
+  let pauseState = 'IN PROGRESS';
+
+  if (selectedMode === 'story') {
+    const steps = [
+      ['Find Nostalgia at the Memory Archive', 'Follow the cyan beacon to the west side of the plaza.'],
+      ['Meet Soha at the Volt Garage', 'The pink beacon marks the garage on the east side.'],
+      ['Collect 5 Plug tokens', `You have ${tokenCount} of 5. Look for golden sparks around the city.`],
+      ['Activate the Sky Relay', 'Return to the glowing crystal in the central plaza.'],
+      ['Meet Natalisko at the Royal Palace', 'The Queen is waiting at the palace in the north.']
+    ];
+    const step = missionStage >= 4
+      ? ['The Neon Realm is awake', 'Explore the city and collect the remaining Plug tokens.']
+      : steps[missionStage];
+    modeLabel = 'STORY QUEST · THE THREE SPARKS';
+    title = step[0];
+    hint = step[1];
+    progress = missionStage === 2 ? Math.min(1, tokenCount / 5) : missionStage / 4;
+    pauseState = missionStage === 4 ? 'COMPLETE' : 'IN PROGRESS';
+  } else if (selectedMode === 'roam') {
+    modeLabel = 'FREE ROAM · OPEN CITY';
+    title = 'The Neon Realm is yours';
+    hint = 'Explore the city, meet all three characters and collect glowing Plug tokens. No timer, no mission pressure.';
+    progress = Math.min(1, tokenCount / world.tokens.length);
+    pauseState = 'OPEN WORLD';
+  } else {
+    modeLabel = 'TOKEN RUSH · 2 MINUTES';
+    title = `Collect as many Plug tokens as possible`;
+    hint = `${rushCollected} of ${world.tokens.length} gathered. Keep moving before the timer reaches zero.`;
+    progress = Math.min(1, rushCollected / world.tokens.length);
+    pauseState = rushFinished ? 'ROUND COMPLETE' : 'TIMED CHALLENGE';
+  }
+
+  $('quest-mode-label').textContent = modeLabel;
+  $('quest-title').textContent = title;
+  $('quest-hint').textContent = hint;
+  $('quest-progress-fill').style.width = `${Math.max(0, Math.min(1, progress)) * 100}%`;
   $('token-count').textContent = tokenCount;
   $('pause-token-count').textContent = tokenCount;
-  $('pause-mission-state').textContent = missionStage === 4 ? 'COMPLETE' : 'IN PROGRESS';
+  $('pause-mission-state').textContent = pauseState;
+  $('mode-timer').classList.toggle('hidden', selectedMode !== 'rush');
+  $('mode-timer').textContent = formatTimer(rushSecondsLeft);
 }
 
 function spawnPlayer() {
@@ -147,24 +212,68 @@ function spawnPlayer() {
   updateHeroHud();
 }
 
-function enterGame() {
-  audio.start();
-  audio.setMusicEnabled(musicOn);
+function startGameRun() {
+  multiplayer.disconnect();
+  controls.resetInput();
+  rushFinished = false;
+
+  if (selectedMode === 'rush') {
+    rushSecondsLeft = 120;
+    rushCollected = 0;
+    tokenCount = 0;
+    world.tokens.forEach((token) => {
+      token.userData.collected = false;
+      token.visible = true;
+    });
+  } else {
+    tokenCount = collectedIds.size;
+    world.tokens.forEach((token) => {
+      const alreadyCollected = collectedIds.has(token.userData.id);
+      token.userData.collected = alreadyCollected;
+      token.visible = !alreadyCollected;
+    });
+  }
+
   spawnPlayer();
-  isPlaying = true; isPaused = false;
+  isPlaying = true;
+  isPaused = false;
   $('start-screen').classList.add('hidden');
   $('loading-screen').classList.add('hidden');
   $('hud').classList.remove('hidden');
   $('pause-screen').classList.add('hidden');
   $('settings-screen').classList.add('hidden');
   $('mission-complete').classList.add('hidden');
+  $('mode-complete').classList.add('hidden');
   setMissionUI();
   multiplayer.connect(selectedHero);
-  showToast(`Welcome, ${HEROES[selectedHero].name}. The Neon Realm is yours.`);
+  const modeWelcome = selectedMode === 'story'
+    ? 'Your story starts now.'
+    : selectedMode === 'roam'
+      ? 'Explore without limits.'
+      : 'Two minutes. Ten tokens. Go!';
+  showToast(`Welcome, ${HEROES[selectedHero].name}. ${modeWelcome}`);
+}
+
+function enterGame() {
+  audio.start();
+  audio.setMusicEnabled(musicOn);
+  startGameRun();
 }
 
 $('start-button').addEventListener('click', enterGame);
 $('pause-button').addEventListener('click', pauseGame);
+$('apply-mode-button').addEventListener('click', () => {
+  const nextMode = $('pause-mode-select').value;
+  if (!['story', 'roam', 'rush'].includes(nextMode)) return;
+  if (nextMode === selectedMode) {
+    resumeGame();
+    return;
+  }
+  setMode(nextMode);
+  startGameRun();
+});
+$('mode-retry-button').addEventListener('click', startGameRun);
+$('mode-title-button').addEventListener('click', () => $('restart-button').click());
 $('resume-button').addEventListener('click', resumeGame);
 $('settings-button').addEventListener('click', () => { $('pause-screen').classList.add('hidden'); $('settings-screen').classList.remove('hidden'); });
 $('settings-back').addEventListener('click', () => { $('settings-screen').classList.add('hidden'); $('pause-screen').classList.remove('hidden'); });
@@ -192,6 +301,8 @@ $('restart-button').addEventListener('click', () => {
   $('pause-screen').classList.add('hidden');
   $('settings-screen').classList.add('hidden');
   $('mission-complete').classList.add('hidden');
+  $('mode-complete').classList.add('hidden');
+  $('mode-timer').classList.add('hidden');
   $('start-screen').classList.remove('hidden');
 });
 $('continue-button').addEventListener('click', () => { $('mission-complete').classList.add('hidden'); isPaused = false; });
@@ -203,6 +314,7 @@ function pauseGame() {
   controls.resetInput();
   $('pause-screen').classList.remove('hidden');
   $('pause-token-count').textContent = tokenCount;
+  $('pause-mode-select').value = selectedMode;
 }
 function resumeGame() { isPaused = false; $('pause-screen').classList.add('hidden'); $('settings-screen').classList.add('hidden'); }
 
@@ -225,8 +337,17 @@ function setInteraction(label) {
 function hideInteraction() { $('interaction-prompt').classList.add('hidden'); }
 
 function getTarget() {
-  if (!player) return null;
+  if (!player || selectedMode === 'rush') return null;
   const pos = player.position;
+  if (selectedMode === 'roam') {
+    const nearest = world.npcs
+      .map((npc) => ({ npc, d: pos.distanceTo(npc.avatar.position) }))
+      .sort((a, b) => a.d - b.d)[0];
+    if (nearest && nearest.d < 3.8) {
+      return { kind: 'free', npc: nearest.npc, label: `TALK TO ${nearest.npc.name.toUpperCase()}` };
+    }
+    return null;
+  }
   if (missionStage === 0) {
     const npc = world.npcs.find((n) => n.id === 'nostalgia');
     if (pos.distanceTo(npc.avatar.position) < 4.1) return { kind: 'npc', npc, label: 'TALK TO NOSTALGIA' };
@@ -273,12 +394,43 @@ function interact(target) {
 }
 
 function collectToken(token) {
-  if (token.userData.collected) return;
-  token.userData.collected = true; token.visible = false;
-  collectedIds.add(token.userData.id); tokenCount = collectedIds.size;
-  audio.collect(); persist(); setMissionUI();
-  showToast(`+1 PLUG TOKEN  ·  ${tokenCount}/5`);
-  if (missionStage === 2 && tokenCount >= 5) showToast('Five tokens gathered. Return to the central Sky Relay.');
+  if (token.userData.collected || (selectedMode === 'rush' && rushFinished)) return;
+  token.userData.collected = true;
+  token.visible = false;
+
+  if (selectedMode === 'rush') {
+    rushCollected += 1;
+    tokenCount = rushCollected;
+  } else {
+    collectedIds.add(token.userData.id);
+    tokenCount = collectedIds.size;
+    persist();
+  }
+
+  audio.collect();
+  setMissionUI();
+  const total = selectedMode === 'rush' ? world.tokens.length : 10;
+  showToast(`+1 PLUG TOKEN  ·  ${tokenCount}/${total}`);
+
+  if (selectedMode === 'rush' && rushCollected >= world.tokens.length) {
+    finishTokenRush(true);
+  } else if (selectedMode === 'story' && missionStage === 2 && tokenCount >= 5) {
+    showToast('Five tokens gathered. Return to the central Sky Relay.');
+  }
+}
+
+function finishTokenRush(allTokensFound) {
+  if (rushFinished) return;
+  rushFinished = true;
+  isPaused = true;
+  controls.resetInput();
+  const score = `${rushCollected} / ${world.tokens.length} Plug tokens`;
+  $('mode-complete-title').textContent = allTokensFound ? 'PERFECT RUN' : "TIME'S UP";
+  $('mode-complete-detail').textContent = allTokensFound
+    ? `Every token collected. You cleared the city with ${formatTimer(rushSecondsLeft)} remaining.`
+    : `You collected ${score}. Try again and beat your score.`;
+  $('mode-complete').classList.remove('hidden');
+  setMissionUI();
 }
 
 function useAbility() {
@@ -319,6 +471,13 @@ function tick(now = performance.now()) {
   const delta = Math.min((now - previousFrameTime) / 1000, 0.04);
   previousFrameTime = now;
   elapsed += delta;
+
+  if (isPlaying && !isPaused && selectedMode === 'rush' && !rushFinished) {
+    rushSecondsLeft = Math.max(0, rushSecondsLeft - delta);
+    $('mode-timer').textContent = formatTimer(rushSecondsLeft);
+    if (rushSecondsLeft <= 0) finishTokenRush(false);
+  }
+
   // The title and pause screens use a still world. Only animate scene objects during play.
   if (isPlaying && !isPaused) {
     world.central.rotation.y += delta * 0.18;

@@ -42,8 +42,16 @@
               </button>
             </div>
             <div class="selected-bio" id="selected-bio">A sovereign of luminous will. Her presence turns darkness into a kingdom.</div>
+            <div class="mode-picker">
+              <div class="picker-heading"><span>CHOOSE YOUR MODE</span><small>01 / 03</small></div>
+              <div class="mode-options" role="group" aria-label="Game mode">
+                <button type="button" class="mode-option selected" data-mode="story" aria-pressed="true"><b>✦</b><strong>STORY QUEST</strong><small>Follow the main story</small></button>
+                <button type="button" class="mode-option" data-mode="roam" aria-pressed="false"><b>⌁</b><strong>FREE ROAM</strong><small>Explore at your pace</small></button>
+                <button type="button" class="mode-option" data-mode="rush" aria-pressed="false"><b>ϟ</b><strong>TOKEN RUSH</strong><small>Collect before time ends</small></button>
+              </div>
+            </div>
             <button id="start-button" class="primary-button">ENTER THE REALM <span>↗</span></button>
-            <p class="microcopy">No installation · Browser 3D · Progress saved on this device</p>
+            <p class="microcopy">No GPS or real-world location collection · Progress saved on this device</p>
           </div>
           <div class="version-label">NEON REALM / BUILD 02 · SMOOTH EDITION</div>
         </section>
@@ -51,8 +59,8 @@
         <section id="hud" class="hidden">
           <header class="hud-top">
             <div class="brand-lockup"><span class="brand-icon">✦</span><div><b>PLUG COMMUNITY</b><small>THE NEON REALM</small></div></div>
-            <div class="quest-card"><small>MAIN MISSION · THE THREE SPARKS</small><strong id="quest-title">Find Nostalgia at the Memory Archive</strong><div class="quest-progress"><span id="quest-progress-fill"></span></div><p id="quest-hint">Follow the violet beacon.</p></div>
-            <div class="hud-actions"><div class="token-counter"><span>✧</span><b id="token-count">0</b><small>PLUG</small></div><button class="icon-button" id="pause-button" aria-label="Pause">Ⅱ</button></div>
+            <div class="quest-card"><small id="quest-mode-label">STORY QUEST · THE THREE SPARKS</small><strong id="quest-title">Find Nostalgia at the Memory Archive</strong><div class="quest-progress"><span id="quest-progress-fill"></span></div><p id="quest-hint">Follow the violet beacon.</p></div>
+            <div class="hud-actions"><div id="mode-timer" class="mode-timer hidden" aria-live="off">02:00</div><div class="token-counter"><span>✧</span><b id="token-count">0</b><small>PLUG</small></div><button class="icon-button" id="pause-button" aria-label="Pause">Ⅱ</button></div>
           </header>
           <div class="bottom-left"><div class="hero-tag"><span id="hero-mark">♛</span><div><b id="hero-name">NATALISKO</b><small id="hero-role">THE QUEEN</small></div></div><div class="ability-meter"><div><small>ABILITY</small><b id="ability-name">ROYAL PULSE</b></div><span id="ability-state">READY · Q</span></div></div>
           <div id="interaction-prompt" class="interaction-prompt hidden"><span> E </span><b id="interaction-label">INTERACT</b></div>
@@ -68,7 +76,9 @@
         <section id="pause-screen" class="overlay-screen hidden">
           <div class="menu-panel">
             <p class="eyebrow">TAKE A BREATH</p><h2>REALM <em>PAUSED</em></h2>
-            <div class="menu-stats"><span>PLUG TOKENS <b id="pause-token-count">0</b></span><span>MISSION <b id="pause-mission-state">IN PROGRESS</b></span></div>
+            <div class="menu-stats"><span>PLUG TOKENS <b id="pause-token-count">0</b></span><span>MODE <b id="pause-mission-state">IN PROGRESS</b></span></div>
+            <label class="setting-row mode-switch-row"><span>Switch game mode</span><select id="pause-mode-select" aria-label="Switch game mode"><option value="story">Story Quest</option><option value="roam">Free Roam</option><option value="rush">Token Rush</option></select></label>
+            <button class="secondary-button" id="apply-mode-button">APPLY MODE · RESTART SESSION</button>
             <button class="primary-button" id="resume-button">RESUME GAME <span>↗</span></button>
             <button class="secondary-button" id="settings-button">SETTINGS</button>
             <button class="secondary-button" id="restart-button">RETURN TO TITLE</button>
@@ -87,6 +97,16 @@
           </div>
         </section>
 
+        <section id="mode-complete" class="overlay-screen hidden">
+          <div class="menu-panel complete-panel">
+            <div class="complete-star">ϟ</div>
+            <p class="eyebrow">TOKEN RUSH · ROUND COMPLETE</p>
+            <h2 id="mode-complete-title">TIME'S UP</h2>
+            <p id="mode-complete-detail">You collected 0 of 10 Plug tokens.</p>
+            <button class="primary-button" id="mode-retry-button">PLAY TOKEN RUSH AGAIN <span>↗</span></button>
+            <button class="secondary-button" id="mode-title-button">RETURN TO MODE SELECT</button>
+          </div>
+        </section>
         <section id="mission-complete" class="overlay-screen hidden">
           <div class="menu-panel complete-panel"><div class="complete-star">✦</div><p class="eyebrow">THE CITY REMEMBERS</p><h2>THREE SPARKS.<br /><em>ONE LIGHT.</em></h2><p>The relay is awake. Natalisko, Nostalgia and Soha stand together — and the Neon Realm has a future.</p><div class="reward-line">✧ <b>+250 COMMUNITY XP</b></div><button class="primary-button" id="continue-button">KEEP EXPLORING <span>↗</span></button></div>
         </section>

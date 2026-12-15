@@ -40,6 +40,23 @@ export class Multiplayer {
 
     this.socket = io(this.url, {
       path: this.path,
+      auth: (callback) => {
+        // Every initial connection and reconnect gets a fresh, single-use ticket.
+        fetch('/api/multiplayer-ticket', {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store'
+        })
+          .then((response) => {
+            if (!response.ok) throw new Error('Ticket request rejected');
+            return response.json();
+          })
+          .then(({ ticket }) => callback({ ticket }))
+          .catch(() => {
+            this.setStatus('SECURE LOBBY UNAVAILABLE · RETRYING…');
+            callback({ ticket: '' });
+          });
+      },
       transports: ['websocket'],
       timeout: 10000,
       reconnection: true,

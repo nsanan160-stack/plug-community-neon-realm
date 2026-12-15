@@ -186,3 +186,47 @@ h1 em, h2 em { font-style: normal; color: var(--violet); text-shadow: 0 0 26px r
   .network-status { top: 247px; right: 12px; font-size: 6px; }
   .menu-panel { padding: 25px 21px; }
 }
+
+
+/* Mode selection and privacy-conscious public lobby UI */
+.mode-picker { margin: 0 0 15px; }
+.mode-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.mode-option {
+  min-width: 0; min-height: 77px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 4px; padding: 8px 4px; border-radius: 9px;
+  border: 1px solid rgba(147,147,207,.2); background: rgba(255,255,255,.025);
+  color: #c8c6e5; cursor: pointer; text-align: center; transition: .2s ease;
+}
+.mode-option:hover { border-color: rgba(135,228,244,.55); background: rgba(255,255,255,.055); }
+.mode-option.selected { border-color: rgba(116,222,246,.75); background: linear-gradient(180deg, rgba(79,130,184,.24), rgba(88,78,143,.08)); box-shadow: inset 0 0 15px rgba(91,205,238,.08); }
+.mode-option b { color: var(--cyan); font-size: 17px; line-height: 1; }
+.mode-option strong { font: 700 8px 'Orbitron', sans-serif; letter-spacing: .035em; }
+.mode-option small { color: #9698bc; font-size: 9px; line-height: 1.15; }
+.microcopy { line-height: 1.4; }
+.mode-timer {
+  padding: 7px 9px; border: 1px solid rgba(245,210,142,.5); border-radius: 8px;
+  background: rgba(40,30,35,.72); color: var(--gold); font: 700 12px 'Orbitron', sans-serif;
+  letter-spacing: .08em; box-shadow: 0 0 18px rgba(245,210,142,.1);
+}
+.mode-switch-row { gap: 12px; }
+.mode-switch-row select { max-width: 160px; }
+#mode-complete { z-index: 12; }
+#mode-complete-title { color: var(--gold); }
+
+@media (max-width: 900px) {
+  .mode-picker { margin-bottom: 12px; }
+  .mode-option { min-height: 70px; }
+  .mode-option strong { font-size: 7px; }
+  .mode-option small { font-size: 8px; }
+}
+@media (max-width: 560px) {
+  .mode-picker { margin-bottom: 11px; }
+  .mode-options { gap: 5px; }
+  .mode-option { min-height: 65px; padding: 7px 2px; }
+  .mode-option b { font-size: 14px; }
+  .mode-option strong { font-size: 6.5px; }
+  .mode-option small { font-size: 7px; }
+  .mode-timer { padding: 6px 7px; font-size: 9px; }
+  .mode-switch-row { align-items: flex-start; flex-direction: column; }
+  .mode-switch-row select { max-width: 100%; width: 100%; }
+}

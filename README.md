@@ -40,7 +40,15 @@ The character meshes are original procedural stylized game models, not real-pers
 4. Return to the central plaza and activate the Sky Relay.
 5. Meet Natalisko at the Royal Palace.
 
-Collected token IDs and mission progress are stored in this browser with `localStorage`. Returning to the title screen does not erase progress. Clear the site's local storage to start a fresh save.
+Collected token IDs, mission progress and the selected mode are stored in this browser with `localStorage`. Returning to the title screen does not erase progress. Clear the site's local storage to start a fresh save.
+
+## Game modes
+
+Choose a mode before entering the realm. You can also change modes from the pause menu; switching modes restarts the current session.
+
+- **Story Quest:** play the original five-step community story and save your progress on this device.
+- **Free Roam:** explore the city, speak with the characters and collect tokens without mission pressure or a timer.
+- **Token Rush:** race a two-minute countdown to collect all ten Plug tokens. The result screen lets you retry or return to mode selection.
 
 ## Sound
 
@@ -60,7 +68,9 @@ Deploy the `server/` directory as a persistent Node service (Railway is the curr
 - Install/build command: `npm install`
 - Start command: `npm start`
 - Health check: `/health`
-- Environment variable: `ALLOWED_ORIGIN=https://plug-community-neon-realm.vercel.app`
+- Environment variables:
+  - `ALLOWED_ORIGIN=https://plug-community-neon-realm.vercel.app`
+  - `MULTIPLAYER_TICKET_SECRET` — a long random secret shared with the Vercel production function. Keep it private and never expose it as a `VITE_*` variable.
 
 After the service is deployed, copy its public HTTPS URL. In Vercel, add this environment variable to the frontend project:
 
@@ -68,29 +78,45 @@ After the service is deployed, copy its public HTTPS URL. In Vercel, add this en
 VITE_MULTIPLAYER_URL=https://YOUR-REALTIME-SERVICE
 ```
 
-Redeploy the frontend after setting the variable. The browser will connect to the service over Socket.IO WebSockets. The client retries automatically after network interruptions.
+The Vercel API route `/api/multiplayer-ticket` issues short-lived, single-use signed tickets. The browser obtains a new ticket for each connection/reconnection; the Railway server verifies it before accepting a socket. Redeploy the frontend after setting production environment variables. The browser connects over Socket.IO WebSockets and retries after network interruptions.
 
 Keep the multiplayer service at one replica for this in-memory lobby. Horizontal scaling requires a shared Redis adapter/store before increasing the replica count. The lobby is limited to 24 simultaneous players per server process.
 
 ### Local multiplayer development
 
-In one terminal, start the realtime server:
+For local multiplayer, use Vercel's local API runtime so the signed-ticket endpoint is also available. Create a local-only `.env.local` with a separate random development secret (do not reuse the production key):
+
+```bash
+VITE_MULTIPLAYER_URL=http://localhost:3001
+MULTIPLAYER_TICKET_SECRET=<your-local-random-secret>
+```
+
+Then start the Vercel development server from the project root:
+
+```bash
+vercel dev --listen 5173
+```
+
+In another terminal, start the realtime server with the same development secret and a local-only origin:
 
 ```bash
 cd server
 npm install
-npm start
+ALLOWED_ORIGIN=http://localhost:5173 MULTIPLAYER_TICKET_SECRET=<your-local-random-secret> npm start
 ```
 
-In the project root, create `.env.local`:
+Keep the development secret out of Git and never reuse the production key.
 
-```bash
-VITE_MULTIPLAYER_URL=http://localhost:3001
-```
+This is avatar-presence multiplayer, not a competitive authoritative game: it does not include accounts, private invite rooms, in-game chat, full anti-cheat, server-authoritative physics, or shared mission/token progress. Mission progress remains local to each browser. The server limits lobby size, connection count, update frequency and movement steps, and it does not relay raw socket IDs or network addresses to other players.
 
-Then run the Vite frontend with `npm run dev`.
+## Privacy and security
 
-This is avatar-presence multiplayer, not a competitive authoritative game: it does not yet include accounts, private rooms, in-game chat, anti-cheat, server-side movement physics, or shared mission/token progress. Mission progress remains local to each browser.
+- The game does **not** call the browser Geolocation API, ask for GPS permission, or request a real-world address. Vercel sends a Permissions-Policy that denies geolocation, camera and microphone access.
+- Multiplayer shares only temporary **in-game avatar coordinates**, selected hero and facing direction with other players in the same public lobby. These are positions inside the fictional game map, not real-world coordinates.
+- The server uses short-lived, single-use signed connection tickets, exact origin allowlisting, a one-process lobby ceiling, bounded update rates and movement validation. Health checks intentionally reveal no player count or position.
+- The lobby has no persistent player accounts, real names, chat or location history. A player's temporary avatar entry is removed when their socket disconnects.
+- Hosting providers necessarily process network traffic and may retain infrastructure/security logs, including technical connection metadata such as IP addresses. That metadata is not sent to other players, but this is not a promise that the hosting provider never processes it.
+- The public game URL is intended to be playable by anyone who has it. These measures make abuse and unauthorized deployment changes harder; they cannot guarantee immunity from all attacks or stop someone from visiting the public page. Keep GitHub, Vercel and Railway accounts protected with strong unique passwords and MFA, and never publish deployment secrets.
 
 ## Deploy the frontend to Vercel
 
@@ -109,8 +135,10 @@ src/
   characters.js    Three original procedural hero rigs and animation
   controls.js      Keyboard, mouse camera and mobile touch controls
   audio.js         Synthesized ambient bed and sound effects
-  multiplayer.js   Optional Socket.IO player synchronization
+  multiplayer.js   Ticket-authenticated Socket.IO player synchronization
   style.css        Responsive title screen, HUD, menus and mobile UI
+api/
+  multiplayer-ticket.js  Short-lived, single-use signed lobby tickets
 server/
   index.js         Socket.IO presence and position relay
   package.json     Realtime server dependencies
