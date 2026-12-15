@@ -160,6 +160,7 @@ export class Multiplayer {
           const message = joinResult?.reason || 'Could not join this room.';
           this.setStatus('COULD NOT JOIN ROOM');
           this.callbacks.onRoomError?.(message);
+          this.shuttingDown = true;
           socket.disconnect();
           return;
         }
