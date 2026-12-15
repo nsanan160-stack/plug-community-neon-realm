@@ -133,7 +133,7 @@ function setRoomSelection(type, inviteCode = '') {
 $('public-room-button').addEventListener('click', () => setRoomSelection('public'));
 $('create-private-room-button').addEventListener('click', () => setRoomSelection('create'));
 $('join-private-room-button').addEventListener('click', () => {
-  const code = $('invite-code-input').value.replace(/\\s+/g, '').toUpperCase();
+  const code = $('invite-code-input').value.replace(/\s+/g, '').toUpperCase();
   if (!/^[A-F0-9]{10}$/.test(code)) {
     $('room-selection-status').textContent = 'Enter the 10-character invite code from your friend.';
     return;
@@ -144,7 +144,7 @@ $('join-private-room-button').addEventListener('click', () => {
 // An invite link opens the public game and pre-fills the private-room code.
 const inviteFromUrl = new URLSearchParams(window.location.search).get('room');
 if (inviteFromUrl) {
-  const code = inviteFromUrl.replace(/\\s+/g, '').toUpperCase();
+  const code = inviteFromUrl.replace(/\s+/g, '').toUpperCase();
   if (/^[A-F0-9]{10}$/.test(code)) setRoomSelection('join', code);
   else setRoomSelection('public');
 } else {
