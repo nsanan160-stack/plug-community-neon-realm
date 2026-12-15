@@ -85,6 +85,20 @@ export class Controls {
     document.getElementById('mobile-interact').addEventListener('click', () => { this.interactQueued = true; });
   }
 
+  resetInput() {
+    this.keys.clear();
+    this.touch.x = 0;
+    this.touch.y = 0;
+    this.touch.active = false;
+    this.dragging = false;
+    this.pointerId = null;
+    this.jumpQueued = false;
+    this.abilityQueued = false;
+    this.interactQueued = false;
+    const knob = document.getElementById('stick-knob');
+    if (knob) knob.style.transform = 'translate(0, 0)';
+  }
+
   movement() {
     let x = (this.keys.has('d') || this.keys.has('arrowright') ? 1 : 0) - (this.keys.has('a') || this.keys.has('arrowleft') ? 1 : 0);
     let y = (this.keys.has('s') || this.keys.has('arrowdown') ? 1 : 0) - (this.keys.has('w') || this.keys.has('arrowup') ? 1 : 0);
