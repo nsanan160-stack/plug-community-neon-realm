@@ -30,6 +30,8 @@ let saved = {};
 try { saved = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch { saved = {}; }
 let selectedHero = HEROES[saved.heroId] ? saved.heroId : 'natalisko';
 let selectedMode = ['story', 'roam', 'rush'].includes(saved.mode) ? saved.mode : 'story';
+let selectedRoom = { type: 'public' };
+let activeInviteUrl = '';
 let rushSecondsLeft = 120;
 let rushCollected = 0;
 let rushFinished = false;
@@ -106,6 +108,70 @@ document.querySelectorAll('.mode-option').forEach((button) => {
   button.addEventListener('click', () => setMode(button.dataset.mode));
 });
 setMode(selectedMode);
+
+function setRoomSelection(type, inviteCode = '') {
+  const safeType = ['public', 'create', 'join'].includes(type) ? type : 'public';
+  selectedRoom = {
+    type: safeType,
+    inviteCode: safeType === 'join' ? String(inviteCode).toUpperCase() : ''
+  };
+
+  $('public-room-button').classList.toggle('selected', safeType === 'public');
+  $('create-private-room-button').classList.toggle('selected', safeType === 'create');
+  $('public-room-button').setAttribute('aria-pressed', String(safeType === 'public'));
+  $('create-private-room-button').setAttribute('aria-pressed', String(safeType === 'create'));
+  $('invite-code-input').value = safeType === 'join' ? selectedRoom.inviteCode : '';
+
+  const messages = {
+    public: 'Anyone can enter the public lobby.',
+    create: 'A private invite code will be created when you enter. Share the link or code with friends.',
+    join: `Ready to join private room ${selectedRoom.inviteCode}.`
+  };
+  $('room-selection-status').textContent = messages[safeType];
+}
+
+$('public-room-button').addEventListener('click', () => setRoomSelection('public'));
+$('create-private-room-button').addEventListener('click', () => setRoomSelection('create'));
+$('join-private-room-button').addEventListener('click', () => {
+  const code = $('invite-code-input').value.replace(/\\s+/g, '').toUpperCase();
+  if (!/^[A-F0-9]{10}$/.test(code)) {
+    $('room-selection-status').textContent = 'Enter the 10-character invite code from your friend.';
+    return;
+  }
+  setRoomSelection('join', code);
+});
+
+// An invite link opens the public game and pre-fills the private-room code.
+const inviteFromUrl = new URLSearchParams(window.location.search).get('room');
+if (inviteFromUrl) {
+  const code = inviteFromUrl.replace(/\\s+/g, '').toUpperCase();
+  if (/^[A-F0-9]{10}$/.test(code)) setRoomSelection('join', code);
+  else setRoomSelection('public');
+} else {
+  setRoomSelection('public');
+}
+
+function updateActiveRoom(room) {
+  if (!room || room.type !== 'private' || !/^[A-F0-9]{10}$/.test(room.inviteCode || '')) {
+    $('active-room-panel').classList.add('hidden');
+    activeInviteUrl = '';
+    return;
+  }
+  const inviteCode = room.inviteCode;
+  activeInviteUrl = `${window.location.origin}/?room=${inviteCode}`;
+  $('active-room-code').textContent = inviteCode;
+  $('active-room-panel').classList.remove('hidden');
+}
+
+$('copy-active-invite').addEventListener('click', async () => {
+  if (!activeInviteUrl) return;
+  try {
+    await navigator.clipboard.writeText(activeInviteUrl);
+    showToast('PRIVATE ROOM INVITE LINK COPIED');
+  } catch {
+    showToast(activeInviteUrl);
+  }
+});
 
 function setHero(id) {
   selectedHero = id;
@@ -245,7 +311,24 @@ function startGameRun() {
   $('mission-complete').classList.add('hidden');
   $('mode-complete').classList.add('hidden');
   setMissionUI();
-  multiplayer.connect(selectedHero);
+  updateActiveRoom(null);
+  multiplayer.connect(selectedHero, selectedRoom, {
+    onRoomReady: (room) => {
+      if (room.type === 'private' && room.inviteCode) {
+        selectedRoom = { type: 'join', inviteCode: room.inviteCode };
+        updateActiveRoom(room);
+        $('room-selection-status').textContent = `Private room ${room.inviteCode} is ready. Share your invite link with friends.`;
+        if (room.created) showToast(`PRIVATE ROOM CREATED · ${room.inviteCode}`);
+      } else {
+        updateActiveRoom(null);
+      }
+    },
+    onRoomError: (message) => {
+      showToast(message);
+      isPaused = true;
+      $('pause-screen').classList.remove('hidden');
+    }
+  });
   const modeWelcome = selectedMode === 'story'
     ? 'Your story starts now.'
     : selectedMode === 'roam'
@@ -255,6 +338,10 @@ function startGameRun() {
 }
 
 function enterGame() {
+  if (selectedRoom.type === 'join' && !/^[A-F0-9]{10}$/.test(selectedRoom.inviteCode || '')) {
+    $('room-selection-status').textContent = 'Enter a valid 10-character private invite code first.';
+    return;
+  }
   audio.start();
   audio.setMusicEnabled(musicOn);
   startGameRun();
