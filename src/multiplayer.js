@@ -55,5 +55,13 @@ export class Multiplayer {
       remote.hero.rotation.y += difference * Math.min(1, delta * 10);
     }
   }
-  disconnect() { this.socket?.disconnect(); this.socket = null; this.connected = false; }
+  disconnect() {
+    this.socket?.disconnect();
+    this.socket = null;
+    this.connected = false;
+    // Clear remote meshes as well as the socket so returning to the title and
+    // rejoining cannot leave ghost avatars from the previous session.
+    for (const id of [...this.remote.keys()]) this.removeRemote(id);
+    this.setStatus(this.url ? 'OFFLINE · PLAYING SOLO' : 'SOLO MODE · MULTIPLAYER SERVER NOT CONFIGURED');
+  }
 }
