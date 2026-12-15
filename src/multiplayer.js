@@ -40,7 +40,6 @@ export class Multiplayer {
 
     this.socket = io(this.url, {
       path: this.path,
-      addTrailingSlash: false,
       transports: ['websocket'],
       timeout: 10000,
       reconnection: true,
