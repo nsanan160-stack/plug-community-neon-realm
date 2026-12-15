@@ -152,8 +152,8 @@ export function animateHero(hero, delta, moving = false, abilityActive = false) 
   p.head.rotation.y = Math.sin(a.time * 0.8) * 0.06;
   p.aura.rotation.z += delta * (abilityActive ? 3.8 : 0.32);
   p.aura.material.opacity = abilityActive ? 0.95 : 0.4 + Math.sin(a.time * 2) * 0.12;
-  if (abilityActive) hero.scale.setScalar(1 + Math.sin(a.time * 24) * 0.025);
-  else hero.scale.setScalar(1);
+  // Keep the model's authored scale intact (NPCs and remote avatars use smaller scales).
+  // Animate the aura rather than overwriting root.scale every frame.
 }
 
 export function makeToken() {
