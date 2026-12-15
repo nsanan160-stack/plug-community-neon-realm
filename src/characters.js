@@ -133,27 +133,48 @@ export function createHero(id, isRemote = false) {
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.012; root.add(shadow);
 
   root.userData.parts = { body, leftLeg, rightLeg, leftArm, rightArm, head, aura };
-  root.userData.animation = { time: Math.random() * 5, moving: false, ability: 0 };
-  root.scale.setScalar(1.0);
+  root.userData.animation = {
+    time: Math.random() * 5,
+    gaitPhase: Math.random() * Math.PI * 2,
+    moveBlend: 0
+  };
+  root.userData.baseScale = isRemote ? 0.91 : 1;
+  root.scale.setScalar(root.userData.baseScale);
   return root;
 }
 
-export function animateHero(hero, delta, moving = false, abilityActive = false) {
+export function animateHero(hero, delta, movementSpeed = 0, abilityActive = false) {
   const p = hero.userData.parts;
   const a = hero.userData.animation;
+  if (!p || !a) return;
+
   a.time += delta;
-  const speed = moving ? 10.5 : 2.1;
-  const wave = Math.sin(a.time * speed);
-  p.body.position.y = moving ? Math.abs(wave) * 0.045 : Math.sin(a.time * 2) * 0.018;
-  p.leftLeg.rotation.x = moving ? wave * 0.58 : Math.sin(a.time * 1.5) * 0.025;
-  p.rightLeg.rotation.x = moving ? -wave * 0.58 : Math.sin(a.time * 1.5 + 1) * 0.025;
-  p.leftArm.rotation.x = moving ? -wave * 0.48 : Math.sin(a.time * 1.3) * 0.04;
-  p.rightArm.rotation.x = moving ? wave * 0.48 : Math.sin(a.time * 1.3 + 1) * 0.04;
-  p.head.rotation.y = Math.sin(a.time * 0.8) * 0.06;
+  // Accept the old boolean signature too, while driving the new gait from actual travel speed.
+  const speed = typeof movementSpeed === 'boolean' ? (movementSpeed ? 5.25 : 0) : movementSpeed;
+  const targetBlend = THREE.MathUtils.clamp(speed / 5.25, 0, 1);
+  a.moveBlend = THREE.MathUtils.damp(a.moveBlend || 0, targetBlend, targetBlend > (a.moveBlend || 0) ? 14 : 18, delta);
+
+  if (a.moveBlend > 0.015) {
+    a.gaitPhase += delta * (5.2 + Math.min(speed, 7) * 1.45);
+  }
+
+  const blend = a.moveBlend;
+  const gait = Math.sin(a.gaitPhase);
+  const idle = Math.sin(a.time * 1.65);
+  const bounce = Math.abs(Math.sin(a.gaitPhase * 2));
+  p.body.position.y = idle * 0.012 * (1 - blend) + bounce * 0.038 * blend;
+  p.body.rotation.z = THREE.MathUtils.damp(p.body.rotation.z, -0.045 * blend, 9, delta);
+  p.leftLeg.rotation.x = gait * 0.58 * blend + Math.sin(a.time * 1.4) * 0.018 * (1 - blend);
+  p.rightLeg.rotation.x = -gait * 0.58 * blend + Math.sin(a.time * 1.4 + 1) * 0.018 * (1 - blend);
+  p.leftArm.rotation.x = -gait * 0.42 * blend + Math.sin(a.time * 1.25) * 0.025 * (1 - blend);
+  p.rightArm.rotation.x = gait * 0.42 * blend + Math.sin(a.time * 1.25 + 1) * 0.025 * (1 - blend);
+  p.head.rotation.y = Math.sin(a.time * 0.72) * 0.045;
   p.aura.rotation.z += delta * (abilityActive ? 3.8 : 0.32);
-  p.aura.material.opacity = abilityActive ? 0.95 : 0.4 + Math.sin(a.time * 2) * 0.12;
-  // Keep the model's authored scale intact (NPCs and remote avatars use smaller scales).
-  // Animate the aura rather than overwriting root.scale every frame.
+  p.aura.material.opacity = abilityActive ? 0.88 : 0.38 + Math.sin(a.time * 1.8) * 0.08;
+
+  const baseScale = hero.userData.baseScale || 1;
+  const pulse = abilityActive ? 1 + Math.sin(a.time * 18) * 0.018 : 1;
+  hero.scale.setScalar(baseScale * pulse);
 }
 
 export function makeToken() {
