@@ -84,21 +84,28 @@ Keep the multiplayer service at one replica for this in-memory lobby. Horizontal
 
 ### Local multiplayer development
 
-In one terminal, start the realtime server:
+For local multiplayer, use Vercel's local API runtime so the signed-ticket endpoint is also available. Create a local-only `.env.local` with a separate random development secret (do not reuse the production key):
+
+```bash
+VITE_MULTIPLAYER_URL=http://localhost:3001
+MULTIPLAYER_TICKET_SECRET=<your-local-random-secret>
+```
+
+Then start the Vercel development server from the project root:
+
+```bash
+vercel dev --listen 5173
+```
+
+In another terminal, start the realtime server with the same development secret and a local-only origin:
 
 ```bash
 cd server
 npm install
-npm start
+ALLOWED_ORIGIN=http://localhost:5173 MULTIPLAYER_TICKET_SECRET=<your-local-random-secret> npm start
 ```
 
-In the project root, create `.env.local`:
-
-```bash
-VITE_MULTIPLAYER_URL=http://localhost:3001
-```
-
-Then run the Vite frontend with `npm run dev`.
+Keep the development secret out of Git and never reuse the production key.
 
 This is avatar-presence multiplayer, not a competitive authoritative game: it does not include accounts, private invite rooms, in-game chat, full anti-cheat, server-authoritative physics, or shared mission/token progress. Mission progress remains local to each browser. The server limits lobby size, connection count, update frequency and movement steps, and it does not relay raw socket IDs or network addresses to other players.
 
@@ -129,9 +136,9 @@ src/
   controls.js      Keyboard, mouse camera and mobile touch controls
   audio.js         Synthesized ambient bed and sound effects
   multiplayer.js   Ticket-authenticated Socket.IO player synchronization
+  style.css        Responsive title screen, HUD, menus and mobile UI
 api/
   multiplayer-ticket.js  Short-lived, single-use signed lobby tickets
-  style.css        Responsive title screen, HUD, menus and mobile UI
 server/
   index.js         Socket.IO presence and position relay
   package.json     Realtime server dependencies
