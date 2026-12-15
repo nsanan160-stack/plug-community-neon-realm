@@ -54,9 +54,9 @@ Choose a mode before entering the realm. You can also change modes from the paus
 
 The ambience and effects are synthesized with the Web Audio API at runtime. No copyrighted soundtrack or third-party audio files are bundled. Audio begins after the player presses Enter the Realm, as required by browser autoplay policies.
 
-## Multiplayer (persistent shared lobby)
+## Multiplayer (public lobby and private invite rooms)
 
-The game uses a Socket.IO server in `server/` to maintain one shared player lobby. It relays selected heroes, avatar positions and facing direction, sends the current roster and player count, and removes disconnected players. Remote avatars are smoothly interpolated and animated.
+The game uses a persistent Socket.IO server in `server/`. Players can enter the public community lobby, create a private room, or join an invite-only room using a code. Player rosters, avatar positions and movement updates are broadcast only to the selected room. Remote avatars are smoothly interpolated and animated.
 
 The multiplayer server must run as one persistent Node.js service. Do not host this in-memory player registry as a stateless/serverless function: separate function instances do not share their connected-player maps.
 
@@ -80,7 +80,17 @@ VITE_MULTIPLAYER_URL=https://YOUR-REALTIME-SERVICE
 
 The Vercel API route `/api/multiplayer-ticket` issues short-lived, single-use signed tickets. The browser obtains a new ticket for each connection/reconnection; the Railway server verifies it before accepting a socket. Redeploy the frontend after setting production environment variables. The browser connects over Socket.IO WebSockets and retries after network interruptions.
 
-Keep the multiplayer service at one replica for this in-memory lobby. Horizontal scaling requires a shared Redis adapter/store before increasing the replica count. The lobby is limited to 24 simultaneous players per server process.
+Keep the multiplayer service at one replica for this in-memory room registry. Horizontal scaling requires a shared Redis adapter/store before increasing the replica count. The public lobby is limited to 24 players. Each private room is limited to 8 players; invite codes contain 40 bits of randomness, private-room creation/join attempts are rate-limited, and empty private rooms remain available for reconnects for up to 10 minutes before their invite codes expire.
+
+### Create or join a private room
+
+1. Open the public game link and choose a hero and game mode.
+2. Under **Choose Your Lobby**, select **Create Private** and enter the realm.
+3. The game creates a 10-character invite code and displays a **Copy Invite Link** button.
+4. Send that invite link (or the code) to the people you want to play with. The link opens the same public game and pre-fills the code.
+5. Your friends open the link, select their hero and mode, then choose **Join With Code** to enter the private room.
+
+Choose **Public Lobby** to play with everyone instead. Anyone with a private invite link/code can join while the room is active, so share it only with the people you trust. The invite code is a bearer invitation, not a user account or identity check.
 
 ### Local multiplayer development
 
@@ -107,12 +117,12 @@ ALLOWED_ORIGIN=http://localhost:5173 MULTIPLAYER_TICKET_SECRET=<your-local-rando
 
 Keep the development secret out of Git and never reuse the production key.
 
-This is avatar-presence multiplayer, not a competitive authoritative game: it does not include accounts, private invite rooms, in-game chat, full anti-cheat, server-authoritative physics, or shared mission/token progress. Mission progress remains local to each browser. The server limits lobby size, connection count, update frequency and movement steps, and it does not relay raw socket IDs or network addresses to other players.
+This is avatar-presence multiplayer, not a competitive authoritative game: it does not include accounts, in-game chat, full anti-cheat, server-authoritative physics, or shared mission/token progress. Mission progress remains local to each browser. The server limits lobby size, connection count, update frequency and movement steps, and it does not relay raw socket IDs or network addresses to other players.
 
 ## Privacy and security
 
 - The game does **not** call the browser Geolocation API, ask for GPS permission, or request a real-world address. Vercel sends a Permissions-Policy that denies geolocation, camera and microphone access.
-- Multiplayer shares only temporary **in-game avatar coordinates**, selected hero and facing direction with other players in the same public lobby. These are positions inside the fictional game map, not real-world coordinates.
+- Multiplayer shares only temporary **in-game avatar coordinates**, selected hero and facing direction with players in the same public or invite-only room. These are positions inside the fictional game map, not real-world coordinates. Different rooms receive separate player lists and movement broadcasts.
 - The server uses short-lived, single-use signed connection tickets, exact origin allowlisting, a one-process lobby ceiling, bounded update rates and movement validation. Health checks intentionally reveal no player count or position.
 - The lobby has no persistent player accounts, real names, chat or location history. A player's temporary avatar entry is removed when their socket disconnects.
 - Hosting providers necessarily process network traffic and may retain infrastructure/security logs, including technical connection metadata such as IP addresses. That metadata is not sent to other players, but this is not a promise that the hosting provider never processes it.
