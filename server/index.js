@@ -1,18 +1,26 @@
 import express from 'express';
 import { createServer } from 'node:http';
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Server } from 'socket.io';
 
 const app = express();
 const httpServer = createServer(app);
-const players = new Map(); // Internal socket ID -> public, short-lived avatar state.
-const consumedTickets = new Map(); // One-time nonces; expires automatically.
+const players = new Map(); // Internal socket ID -> avatar state plus an internal room key.
+const consumedTickets = new Map();
+const privateRooms = new Map(); // Private room key -> room state.
+const privateRoomCodes = new Map(); // Invite code -> private room key.
+const roomAttemptWindows = new Map(); // HMAC of network address -> short-lived attempt window.
+
 const MAX_PLAYERS = 24;
 const MAX_CONNECTIONS = 32;
 const MAX_UPDATES_PER_SECOND = 20;
 const MIN_UPDATE_INTERVAL_MS = 55;
 const MAX_MOVE_STEP = 3.5;
 const TICKET_MAX_AGE_SECONDS = 180;
+const PRIVATE_ROOM_CAPACITY = 8;
+const MAX_PRIVATE_ROOMS = 200;
+const PRIVATE_ROOM_EMPTY_TTL_MS = 10 * 60 * 1000;
+const ROOM_ATTEMPTS_PER_MINUTE = 8;
 
 const allowedOrigins = (process.env.ALLOWED_ORIGIN || 'https://plug-community-neon-realm.vercel.app')
   .split(',')
@@ -47,7 +55,6 @@ function validHero(heroId) {
 }
 
 function originAllowed(origin) {
-  // A missing Origin is rejected: browser clients must originate from the real game site.
   return Boolean(origin) && allowedOrigins.includes(origin);
 }
 
@@ -89,6 +96,62 @@ function consumeTicket(ticket) {
   return true;
 }
 
+function roomAttemptAllowed(socket) {
+  const address = socket.handshake.address || 'unknown';
+  // The raw network address is never sent to clients or persisted. Only a keyed digest is used
+  // for a short-lived, in-memory attempt counter.
+  const key = createHmac('sha256', ticketSecret).update(`room-attempt:${address}`).digest('hex');
+  const now = Date.now();
+  const record = roomAttemptWindows.get(key);
+  if (!record || now - record.startedAt >= 60_000) {
+    roomAttemptWindows.set(key, { startedAt: now, count: 1 });
+    return true;
+  }
+  record.count += 1;
+  return record.count <= ROOM_ATTEMPTS_PER_MINUTE;
+}
+
+function expireEmptyRooms() {
+  const now = Date.now();
+  for (const [roomKey, room] of privateRooms) {
+    if (room.members.size === 0 && room.emptyAt && now - room.emptyAt >= PRIVATE_ROOM_EMPTY_TTL_MS) {
+      privateRooms.delete(roomKey);
+      privateRoomCodes.delete(room.code);
+    }
+  }
+  for (const [key, record] of roomAttemptWindows) {
+    if (now - record.startedAt >= 60_000) roomAttemptWindows.delete(key);
+  }
+}
+
+function playersInRoom(roomKey) {
+  return [...players.values()]
+    .filter((player) => player.roomKey === roomKey)
+    .map(({ id, heroId, position, rotation }) => ({ id, heroId, position, rotation }));
+}
+
+function playerCountInRoom(roomKey) {
+  let count = 0;
+  for (const player of players.values()) {
+    if (player.roomKey === roomKey) count += 1;
+  }
+  return count;
+}
+
+function makeInviteCode() {
+  // Five random bytes provide 40 bits of entropy; uppercase hex is easy to share/type.
+  return randomBytes(5).toString('hex').toUpperCase();
+}
+
+function getPrivateRoomByCode(value) {
+  if (typeof value !== 'string') return null;
+  const code = value.replace(/[^a-f0-9]/gi, '').toUpperCase();
+  if (!/^[A-F0-9]{10}$/.test(code)) return null;
+  const roomKey = privateRoomCodes.get(code);
+  if (!roomKey) return null;
+  return privateRooms.get(roomKey) || null;
+}
+
 const io = new Server(httpServer, {
   cors: { origin: allowedOrigins, methods: ['GET', 'POST'] },
   transports: ['websocket'],
@@ -111,29 +174,127 @@ io.use((socket, next) => {
     next(new Error('invalid_or_expired_ticket'));
     return;
   }
-  // This ID is random and temporary. Raw socket IDs and network addresses are never broadcast.
   socket.data.publicPlayerId = randomUUID();
+  socket.data.roomKey = null;
+  socket.data.joined = false;
   next();
 });
 
 app.disable('x-powered-by');
 app.get('/health', (_req, res) => {
-  // Health checks intentionally reveal no player count, positions, or identity information.
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, service: 'plug-neon-realm-realtime' });
 });
 
 io.on('connection', (socket) => {
-  socket.emit('players:current', [...players.values()]);
-  socket.data.joined = false;
   socket.data.lastUpdateAt = 0;
   socket.data.updateWindowStart = Date.now();
   socket.data.updateCount = 0;
   socket.data.rateStrikes = 0;
+  socket.data.roomCode = null;
+
+  socket.on('room:public', async (acknowledge = () => {}) => {
+    if (socket.data.roomKey || socket.data.joined) {
+      acknowledge({ ok: false, reason: 'This connection already selected a room.' });
+      return;
+    }
+    const currentSize = io.sockets.adapter.rooms.get('public')?.size || 0;
+    if (currentSize >= MAX_PLAYERS) {
+      acknowledge({ ok: false, reason: 'The public lobby is full.' });
+      return;
+    }
+    socket.data.roomKey = 'public';
+    socket.data.roomType = 'public';
+    await socket.join('public');
+    socket.emit('players:current', playersInRoom('public'));
+    acknowledge({ ok: true, roomType: 'public', playerCount: playerCountInRoom('public') });
+  });
+
+  socket.on('room:create', async (_payload = {}, acknowledge = () => {}) => {
+    if (socket.data.roomKey || socket.data.joined) {
+      acknowledge({ ok: false, reason: 'This connection already selected a room.' });
+      return;
+    }
+    expireEmptyRooms();
+    if (!roomAttemptAllowed(socket)) {
+      acknowledge({ ok: false, reason: 'Too many room actions. Please try again in a minute.' });
+      return;
+    }
+    if (privateRooms.size >= MAX_PRIVATE_ROOMS) {
+      acknowledge({ ok: false, reason: 'Private rooms are temporarily full. Try again later.' });
+      return;
+    }
+
+    let code = makeInviteCode();
+    while (privateRoomCodes.has(code)) code = makeInviteCode();
+    const roomKey = `private:${randomUUID()}`;
+    const room = {
+      key: roomKey,
+      code,
+      ownerSocketId: socket.id,
+      members: new Set([socket.id]),
+      emptyAt: null,
+      createdAt: Date.now()
+    };
+    privateRooms.set(roomKey, room);
+    privateRoomCodes.set(code, roomKey);
+    socket.data.roomKey = roomKey;
+    socket.data.roomType = 'private';
+    socket.data.roomCode = code;
+    await socket.join(roomKey);
+    socket.emit('players:current', playersInRoom(roomKey));
+    acknowledge({
+      ok: true,
+      roomType: 'private',
+      roomId: roomKey,
+      inviteCode: code,
+      playerCount: 1,
+      maxPlayers: PRIVATE_ROOM_CAPACITY
+    });
+  });
+
+  socket.on('room:join', async (payload = {}, acknowledge = () => {}) => {
+    if (socket.data.roomKey || socket.data.joined) {
+      acknowledge({ ok: false, reason: 'This connection already selected a room.' });
+      return;
+    }
+    expireEmptyRooms();
+    if (!roomAttemptAllowed(socket)) {
+      acknowledge({ ok: false, reason: 'Too many room attempts. Please try again in a minute.' });
+      return;
+    }
+    const room = getPrivateRoomByCode(payload.inviteCode);
+    // Keep the response identical for unknown, malformed and expired codes.
+    if (!room || (room.emptyAt && Date.now() - room.emptyAt >= PRIVATE_ROOM_EMPTY_TTL_MS)) {
+      acknowledge({ ok: false, reason: 'That invite code is invalid or the room has expired.' });
+      return;
+    }
+    if (room.members.size >= PRIVATE_ROOM_CAPACITY) {
+      acknowledge({ ok: false, reason: 'This private room is full (8 players maximum).' });
+      return;
+    }
+
+    room.members.add(socket.id);
+    room.emptyAt = null;
+    socket.data.roomKey = room.key;
+    socket.data.roomType = 'private';
+    socket.data.roomCode = room.code;
+    await socket.join(room.key);
+    socket.emit('players:current', playersInRoom(room.key));
+    acknowledge({
+      ok: true,
+      roomType: 'private',
+      roomId: room.key,
+      inviteCode: room.code,
+      playerCount: room.members.size,
+      maxPlayers: PRIVATE_ROOM_CAPACITY
+    });
+  });
 
   socket.on('player:join', (payload = {}, acknowledge = () => {}) => {
-    if (socket.data.joined) {
-      acknowledge({ ok: false, reason: 'This connection has already joined.' });
+    const roomKey = socket.data.roomKey;
+    if (!roomKey || socket.data.joined) {
+      acknowledge({ ok: false, reason: 'Choose a lobby before joining.' });
       return;
     }
     if (!validHero(payload.heroId) || !validPosition(payload.position)) {
@@ -141,8 +302,9 @@ io.on('connection', (socket) => {
       socket.disconnect(true);
       return;
     }
-    if (players.size >= MAX_PLAYERS) {
-      acknowledge({ ok: false, reason: 'The community lobby is full.' });
+    const maxPlayers = roomKey === 'public' ? MAX_PLAYERS : PRIVATE_ROOM_CAPACITY;
+    if (playerCountInRoom(roomKey) >= maxPlayers) {
+      acknowledge({ ok: false, reason: 'This room is full.' });
       socket.disconnect(true);
       return;
     }
@@ -151,21 +313,28 @@ io.on('connection', (socket) => {
       id: socket.data.publicPlayerId,
       heroId: payload.heroId,
       position: sanitizePosition(payload.position),
-      rotation: finite(payload.rotation) ? clamp(payload.rotation, -Math.PI * 8, Math.PI * 8) : 0
+      rotation: finite(payload.rotation) ? clamp(payload.rotation, -Math.PI * 8, Math.PI * 8) : 0,
+      roomKey
     };
 
     socket.data.joined = true;
     socket.data.lastPosition = player.position;
     socket.data.lastPositionAt = Date.now();
     players.set(socket.id, player);
-    socket.broadcast.emit('player:joined', player);
-    io.emit('players:count', players.size);
-    acknowledge({ ok: true, playerCount: players.size });
+    socket.to(roomKey).emit('player:joined', {
+      id: player.id,
+      heroId: player.heroId,
+      position: player.position,
+      rotation: player.rotation
+    });
+    io.to(roomKey).emit('players:count', playerCountInRoom(roomKey));
+    acknowledge({ ok: true, playerCount: playerCountInRoom(roomKey), roomType: socket.data.roomType });
   });
 
   socket.on('player:update', (payload = {}) => {
     const player = players.get(socket.id);
-    if (!player || !socket.data.joined || !validPosition(payload.position)) return;
+    const roomKey = socket.data.roomKey;
+    if (!player || !socket.data.joined || !roomKey || !validPosition(payload.position)) return;
     if (payload.heroId !== undefined && !validHero(payload.heroId)) return;
 
     const now = Date.now();
@@ -193,7 +362,6 @@ io.on('connection', (socket) => {
       nextPosition.y - socket.data.lastPosition.y,
       nextPosition.z - socket.data.lastPosition.z
     );
-    // Ignore impossible teleports while allowing short lag spikes and character abilities.
     if (moved > MAX_MOVE_STEP + elapsed * 10) return;
 
     player.position = nextPosition;
@@ -203,15 +371,30 @@ io.on('connection', (socket) => {
     }
     socket.data.lastPosition = nextPosition;
     socket.data.lastPositionAt = now;
-    socket.broadcast.volatile.emit('player:moved', player);
+    socket.to(roomKey).volatile.emit('player:moved', {
+      id: player.id,
+      heroId: player.heroId,
+      position: player.position,
+      rotation: player.rotation
+    });
   });
 
   socket.on('disconnect', () => {
+    const roomKey = socket.data.roomKey;
     const player = players.get(socket.id);
-    if (!player) return;
-    players.delete(socket.id);
-    io.emit('player:left', { id: player.id });
-    io.emit('players:count', players.size);
+    if (player) {
+      players.delete(socket.id);
+      io.to(roomKey).emit('player:left', { id: player.id });
+      io.to(roomKey).emit('players:count', playerCountInRoom(roomKey));
+    }
+
+    if (roomKey && roomKey.startsWith('private:')) {
+      const room = privateRooms.get(roomKey);
+      if (room) {
+        room.members.delete(socket.id);
+        if (room.members.size === 0) room.emptyAt = Date.now();
+      }
+    }
   });
 });
 
