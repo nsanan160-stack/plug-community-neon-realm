@@ -54,6 +54,7 @@ function addLamp(scene, position, color, intensity = 1.3, distance = 8) {
 
 function makeBuilding(scene, x, z, w, d, h, seed = 0, detailed = true, windowInstances, buildingInstances) {
   const neonIndex = seed % 3;
+  const neon = windowColors[neonIndex];
   queueTransform(buildingInstances.walls[seed % buildingPalette.length], x, h / 2, z, w, h, d);
   queueTransform(buildingInstances.frames, x, h, z, w + 0.35, 0.18, d + 0.35);
   queueTransform(buildingInstances.baseStrips[neonIndex], x, 0.18, z, w + 0.18, 0.18, d + 0.18);
