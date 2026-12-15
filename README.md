@@ -46,13 +46,15 @@ Collected token IDs and mission progress are stored in this browser with `localS
 
 The ambience and effects are synthesized with the Web Audio API at runtime. No copyrighted soundtrack or third-party audio files are bundled. Audio begins after the player presses Enter the Realm, as required by browser autoplay policies.
 
-## Multiplayer (real network sync)
+## Multiplayer (live community lobby)
 
-The game includes a Socket.IO client and a small Node.js Socket.IO server. When configured, connected browsers exchange their chosen hero, position and facing direction. Remote players are created only from actual server events; the client does not invent local fake players.
+Production multiplayer runs through a Socket.IO WebSocket function deployed with the Vercel website. Players who enter the game join the same public lobby. The lobby shares each player's selected hero, position and facing direction; it also sends the live player count and removes avatars when players disconnect.
 
-### Run the multiplayer server
+No separate multiplayer URL is required in production. The client connects to `/api/realtime` on the same website and uses WebSocket transport directly. The client automatically reconnects if a WebSocket is closed or the Vercel function reaches its maximum connection duration.
 
-In a second terminal:
+### Local multiplayer development
+
+Run the standalone Node server in a second terminal:
 
 ```bash
 cd server
@@ -60,21 +62,19 @@ npm install
 npm start
 ```
 
-The server listens on port `3001` by default and exposes `/health`.
-
-### Connect the frontend
-
 Create `.env.local` in the project root:
 
 ```bash
 VITE_MULTIPLAYER_URL=http://localhost:3001
 ```
 
-Restart Vite. For production, use the public HTTPS/WSS URL of the separately hosted Socket.IO server, e.g. `VITE_MULTIPLAYER_URL=https://your-realtime-service.example`. Configure the server's `ALLOWED_ORIGIN` environment variable to your deployed frontend origin (or comma-separated origins).
+Start Vite with `npm run dev`. For production, leave `VITE_MULTIPLAYER_URL` unset: the client will use the Vercel WebSocket endpoint automatically.
 
-**Hosting note:** Vercel is suitable for this static Vite frontend. The Socket.IO server is a persistent process and should be deployed separately on a Node host that supports long-lived WebSocket connections. The included `render.yaml` is a Render Blueprint starting point. Multiplayer remains disabled in the browser until `VITE_MULTIPLAYER_URL` is set to a reachable server.
+### Hosting boundaries
 
-This is a lightweight community-presence prototype: it syncs avatar position and rotation, but does not yet include accounts, chat, authoritative physics, anti-cheat, room matchmaking, or persistent shared quest state. Do not expose it as a secure competitive multiplayer service without adding those systems.
+Vercel supports WebSocket connections on Functions. Each open connection is pinned to one function instance, but separate instances do not automatically share the in-memory lobby roster. This implementation is intended for a small shared community lobby; a larger public launch needs a shared Redis adapter/store for cross-instance presence and broadcasts. The Hobby plan also limits an individual function invocation to a finite duration, so clients reconnect automatically rather than holding one socket forever.
+
+This is position-and-avatar multiplayer, not a competitive server-authoritative game: it does not yet include user accounts, private rooms, chat, anti-cheat, server-side movement validation, or synchronized mission/token progress. Do not use local browser progress as a source of shared competitive state.
 
 ## Deploy the frontend to Vercel
 
