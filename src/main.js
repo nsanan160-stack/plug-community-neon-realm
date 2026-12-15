@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HEROES, createHero, animateHero } from './characters.js';
+import { HEROES, createHero, animateHero, disposeHero } from './characters.js';
 import { buildWorld } from './world.js';
 import { Controls } from './controls.js';
 import { AudioWorld } from './audio.js';
@@ -120,7 +120,18 @@ function setMissionUI() {
 }
 
 function spawnPlayer() {
-  if (player) scene.remove(player);
+  if (player) {
+    scene.remove(player);
+    disposeHero(player);
+  }
+  if (abilityRing) {
+    scene.remove(abilityRing);
+    abilityRing.geometry.dispose();
+    abilityRing.material.dispose();
+    abilityRing = null;
+  }
+  abilityTime = 0;
+  abilityCooldown = 0;
   player = createHero(selectedHero);
   player.position.set(0, 0, 9.5);
   horizontalVelocity.set(0, 0, 0);
@@ -158,8 +169,30 @@ $('resume-button').addEventListener('click', resumeGame);
 $('settings-button').addEventListener('click', () => { $('pause-screen').classList.add('hidden'); $('settings-screen').classList.remove('hidden'); });
 $('settings-back').addEventListener('click', () => { $('settings-screen').classList.add('hidden'); $('pause-screen').classList.remove('hidden'); });
 $('restart-button').addEventListener('click', () => {
-  isPlaying = false; isPaused = false; controls.resetInput(); $('hud').classList.add('hidden'); $('pause-screen').classList.add('hidden'); $('settings-screen').classList.add('hidden'); $('start-screen').classList.remove('hidden');
+  isPlaying = false;
+  isPaused = false;
+  controls.resetInput();
   multiplayer.disconnect();
+  if (player) {
+    scene.remove(player);
+    disposeHero(player);
+    player = null;
+  }
+  horizontalVelocity.set(0, 0, 0);
+  verticalVelocity = 0;
+  abilityTime = 0;
+  abilityCooldown = 0;
+  if (abilityRing) {
+    scene.remove(abilityRing);
+    abilityRing.geometry.dispose();
+    abilityRing.material.dispose();
+    abilityRing = null;
+  }
+  $('hud').classList.add('hidden');
+  $('pause-screen').classList.add('hidden');
+  $('settings-screen').classList.add('hidden');
+  $('mission-complete').classList.add('hidden');
+  $('start-screen').classList.remove('hidden');
 });
 $('continue-button').addEventListener('click', () => { $('mission-complete').classList.add('hidden'); isPaused = false; });
 window.addEventListener('plug-pause', () => { if (isPlaying && !isPaused) pauseGame(); else if (isPlaying && isPaused) resumeGame(); });
