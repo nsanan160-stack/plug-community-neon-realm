@@ -306,7 +306,8 @@ function tick() {
     const sinYaw = Math.sin(controls.cameraYaw);
     const cosYaw = Math.cos(controls.cameraYaw);
     moveDirection.set(cosYaw * move.x + sinYaw * move.y, 0, -sinYaw * move.x + cosYaw * move.y);
-    if (moveDirection.lengthSq() > 1) moveDirection.normalize();
+    const directionLengthSq = moveDirection.lengthSq();
+    if (directionLengthSq > 0.0001) moveDirection.multiplyScalar(1 / Math.sqrt(directionLengthSq));
     const speedBoost = selectedHero === 'nostalgia' && abilityTime > 0 ? 1.65 : selectedHero === 'soha' && abilityTime > 0 ? 1.32 : 1;
     const speed = 5.25 * speedBoost;
     const magnitude = move.magnitude ?? (move.moving ? 1 : 0);
