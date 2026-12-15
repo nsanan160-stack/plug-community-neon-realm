@@ -66,10 +66,12 @@ export class Controls {
       const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
       const dx = e.clientX - cx, dy = e.clientY - cy;
       const max = rect.width * 0.34;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = dx / Math.max(max, len) * Math.min(1, len / max);
-      const ny = dy / Math.max(max, len) * Math.min(1, len / max);
-      this.touch.x = nx; this.touch.y = ny; this.touch.active = true;
+      const len = Math.hypot(dx, dy);
+      const raw = Math.min(1, len / max);
+      const amount = raw < 0.07 ? 0 : (raw - 0.07) / 0.93;
+      const nx = len > 0 ? (dx / len) * amount : 0;
+      const ny = len > 0 ? (dy / len) * amount : 0;
+      this.touch.x = nx; this.touch.y = ny; this.touch.active = amount > 0;
       knob.style.transform = `translate(${nx * max}px, ${ny * max}px)`;
     };
     zone.addEventListener('pointerdown', (e) => { pointerId = e.pointerId; zone.setPointerCapture(e.pointerId); updateStick(e); });
