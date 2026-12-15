@@ -193,35 +193,37 @@ io.on('connection', (socket) => {
   socket.data.rateStrikes = 0;
   socket.data.roomCode = null;
 
-  socket.on('room:public', async (acknowledge = () => {}) => {
+  socket.on('room:public', async (acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
     if (socket.data.roomKey || socket.data.joined) {
-      acknowledge({ ok: false, reason: 'This connection already selected a room.' });
+      reply({ ok: false, reason: 'This connection already selected a room.' });
       return;
     }
     const currentSize = io.sockets.adapter.rooms.get('public')?.size || 0;
     if (currentSize >= MAX_PLAYERS) {
-      acknowledge({ ok: false, reason: 'The public lobby is full.' });
+      reply({ ok: false, reason: 'The public lobby is full.' });
       return;
     }
     socket.data.roomKey = 'public';
     socket.data.roomType = 'public';
     await socket.join('public');
     socket.emit('players:current', playersInRoom('public'));
-    acknowledge({ ok: true, roomType: 'public', playerCount: playerCountInRoom('public') });
+    reply({ ok: true, roomType: 'public', playerCount: playerCountInRoom('public') });
   });
 
-  socket.on('room:create', async (_payload = {}, acknowledge = () => {}) => {
+  socket.on('room:create', async (_payload = {}, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
     if (socket.data.roomKey || socket.data.joined) {
-      acknowledge({ ok: false, reason: 'This connection already selected a room.' });
+      reply({ ok: false, reason: 'This connection already selected a room.' });
       return;
     }
     expireEmptyRooms();
     if (!roomAttemptAllowed(socket)) {
-      acknowledge({ ok: false, reason: 'Too many room actions. Please try again in a minute.' });
+      reply({ ok: false, reason: 'Too many room actions. Please try again in a minute.' });
       return;
     }
     if (privateRooms.size >= MAX_PRIVATE_ROOMS) {
-      acknowledge({ ok: false, reason: 'Private rooms are temporarily full. Try again later.' });
+      reply({ ok: false, reason: 'Private rooms are temporarily full. Try again later.' });
       return;
     }
 
@@ -243,7 +245,7 @@ io.on('connection', (socket) => {
     socket.data.roomCode = code;
     await socket.join(roomKey);
     socket.emit('players:current', playersInRoom(roomKey));
-    acknowledge({
+    reply({
       ok: true,
       roomType: 'private',
       roomId: roomKey,
@@ -253,24 +255,25 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('room:join', async (payload = {}, acknowledge = () => {}) => {
+  socket.on('room:join', async (payload = {}, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
     if (socket.data.roomKey || socket.data.joined) {
-      acknowledge({ ok: false, reason: 'This connection already selected a room.' });
+      reply({ ok: false, reason: 'This connection already selected a room.' });
       return;
     }
     expireEmptyRooms();
     if (!roomAttemptAllowed(socket)) {
-      acknowledge({ ok: false, reason: 'Too many room attempts. Please try again in a minute.' });
+      reply({ ok: false, reason: 'Too many room attempts. Please try again in a minute.' });
       return;
     }
     const room = getPrivateRoomByCode(payload.inviteCode);
     // Keep the response identical for unknown, malformed and expired codes.
     if (!room || (room.emptyAt && Date.now() - room.emptyAt >= PRIVATE_ROOM_EMPTY_TTL_MS)) {
-      acknowledge({ ok: false, reason: 'That invite code is invalid or the room has expired.' });
+      reply({ ok: false, reason: 'That invite code is invalid or the room has expired.' });
       return;
     }
     if (room.members.size >= PRIVATE_ROOM_CAPACITY) {
-      acknowledge({ ok: false, reason: 'This private room is full (8 players maximum).' });
+      reply({ ok: false, reason: 'This private room is full (8 players maximum).' });
       return;
     }
 
@@ -281,7 +284,7 @@ io.on('connection', (socket) => {
     socket.data.roomCode = room.code;
     await socket.join(room.key);
     socket.emit('players:current', playersInRoom(room.key));
-    acknowledge({
+    reply({
       ok: true,
       roomType: 'private',
       roomId: room.key,
@@ -291,20 +294,21 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('player:join', (payload = {}, acknowledge = () => {}) => {
+  socket.on('player:join', (payload = {}, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
     const roomKey = socket.data.roomKey;
     if (!roomKey || socket.data.joined) {
-      acknowledge({ ok: false, reason: 'Choose a lobby before joining.' });
+      reply({ ok: false, reason: 'Choose a lobby before joining.' });
       return;
     }
     if (!validHero(payload.heroId) || !validPosition(payload.position)) {
-      acknowledge({ ok: false, reason: 'Invalid player data.' });
+      reply({ ok: false, reason: 'Invalid player data.' });
       socket.disconnect(true);
       return;
     }
     const maxPlayers = roomKey === 'public' ? MAX_PLAYERS : PRIVATE_ROOM_CAPACITY;
     if (playerCountInRoom(roomKey) >= maxPlayers) {
-      acknowledge({ ok: false, reason: 'This room is full.' });
+      reply({ ok: false, reason: 'This room is full.' });
       socket.disconnect(true);
       return;
     }
@@ -328,7 +332,7 @@ io.on('connection', (socket) => {
       rotation: player.rotation
     });
     io.to(roomKey).emit('players:count', playerCountInRoom(roomKey));
-    acknowledge({ ok: true, playerCount: playerCountInRoom(roomKey), roomType: socket.data.roomType });
+    reply({ ok: true, playerCount: playerCountInRoom(roomKey), roomType: socket.data.roomType });
   });
 
   socket.on('player:update', (payload = {}) => {
