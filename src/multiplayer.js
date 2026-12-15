@@ -13,12 +13,10 @@ export class Multiplayer {
     this.playerCount = 0;
     this.shuttingDown = false;
 
-    // Production uses the Socket.IO function deployed alongside the Vite app.
-    // Local development can point at the standalone Node server with the env var.
-    this.externalUrl = import.meta.env.VITE_MULTIPLAYER_URL || '';
-    this.url = this.externalUrl || window.location.origin;
-    this.path = this.externalUrl ? '/socket.io' : '/api/realtime';
-    this.setStatus('COMMUNITY LOBBY · CONNECT WHEN YOU ENTER');
+    // Connect to the single persistent Socket.IO host configured at deployment.
+    this.url = import.meta.env.VITE_MULTIPLAYER_URL || '';
+    this.path = '/socket.io';
+    this.setStatus(this.url ? 'COMMUNITY LOBBY · CONNECT WHEN YOU ENTER' : 'MULTIPLAYER SERVER NOT CONFIGURED');
   }
 
   setStatus(text) {
@@ -32,6 +30,10 @@ export class Multiplayer {
   }
 
   connect(heroId) {
+    if (!this.url) {
+      this.setStatus('MULTIPLAYER SERVER NOT CONFIGURED');
+      return;
+    }
     if (this.socket) return;
     this.shuttingDown = false;
     this.setStatus('CONNECTING TO COMMUNITY LOBBY…');
@@ -178,7 +180,7 @@ export class Multiplayer {
     this.connected = false;
     this.playerCount = 0;
     this.clearRemotes();
-    this.setStatus('COMMUNITY LOBBY · DISCONNECTED');
+    this.setStatus(this.url ? 'COMMUNITY LOBBY · DISCONNECTED' : 'MULTIPLAYER SERVER NOT CONFIGURED');
     this.shuttingDown = false;
   }
 }
