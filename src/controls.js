@@ -29,7 +29,8 @@ export class Controls {
       if (key === 'escape') window.dispatchEvent(new Event('plug-pause'));
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
-    window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('blur', () => this.resetInput());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.resetInput(); });
 
     this.canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || !['mouse', 'touch', 'pen'].includes(e.pointerType)) return;
