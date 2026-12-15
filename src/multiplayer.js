@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client';
-import { createHero } from './characters.js';
+import { createHero, disposeHero } from './characters.js';
 
 export class Multiplayer {
   constructor(scene, statusElement, getPlayerState) {
@@ -38,7 +38,9 @@ export class Multiplayer {
   }
   removeRemote(id) {
     const remote = this.remote.get(id); if (!remote) return;
-    this.scene.remove(remote.hero); this.remote.delete(id);
+    this.scene.remove(remote.hero);
+    disposeHero(remote.hero);
+    this.remote.delete(id);
   }
   update(delta, heroId) {
     if (this.connected && this.socket && this.socket.connected) {
