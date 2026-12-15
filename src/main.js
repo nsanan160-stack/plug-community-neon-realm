@@ -158,7 +158,7 @@ $('resume-button').addEventListener('click', resumeGame);
 $('settings-button').addEventListener('click', () => { $('pause-screen').classList.add('hidden'); $('settings-screen').classList.remove('hidden'); });
 $('settings-back').addEventListener('click', () => { $('settings-screen').classList.add('hidden'); $('pause-screen').classList.remove('hidden'); });
 $('restart-button').addEventListener('click', () => {
-  isPlaying = false; isPaused = false; $('hud').classList.add('hidden'); $('pause-screen').classList.add('hidden'); $('settings-screen').classList.add('hidden'); $('start-screen').classList.remove('hidden');
+  isPlaying = false; isPaused = false; controls.resetInput(); $('hud').classList.add('hidden'); $('pause-screen').classList.add('hidden'); $('settings-screen').classList.add('hidden'); $('start-screen').classList.remove('hidden');
   multiplayer.disconnect();
 });
 $('continue-button').addEventListener('click', () => { $('mission-complete').classList.add('hidden'); isPaused = false; });
@@ -167,6 +167,7 @@ window.addEventListener('plug-pause', () => { if (isPlaying && !isPaused) pauseG
 function pauseGame() {
   if (!isPlaying || isPaused) return;
   isPaused = true;
+  controls.resetInput();
   $('pause-screen').classList.remove('hidden');
   $('pause-token-count').textContent = tokenCount;
 }
