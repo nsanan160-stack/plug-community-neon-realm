@@ -4,6 +4,19 @@ import { createHero, makeToken } from './characters.js';
 const basic = (color, emissive = 0x000000, intensity = 0, metalness = 0.2, roughness = 0.65) =>
   new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: intensity, metalness, roughness });
 
+const windowGeometry = new THREE.BoxGeometry(0.12, 0.55, 0.035);
+const windowColors = [0x6d62ff, 0x40d9ff, 0xe65bca];
+const windowMaterials = windowColors.map((color) => new THREE.MeshBasicMaterial({ color }));
+const instanceDummy = new THREE.Object3D();
+
+function queueWindow(instances, colorIndex, x, y, z) {
+  instanceDummy.position.set(x, y, z);
+  instanceDummy.scale.set(1, 1, 1);
+  instanceDummy.rotation.set(0, 0, 0);
+  instanceDummy.updateMatrix();
+  instances[colorIndex].push(instanceDummy.matrix.clone());
+}
+
 function addMesh(scene, geo, material, position, scale, cast = true) {
   const m = new THREE.Mesh(geo, material);
   m.position.set(...position);
@@ -14,23 +27,21 @@ function addMesh(scene, geo, material, position, scale, cast = true) {
 }
 
 function addLamp(scene, position, color, intensity = 1.3, distance = 8) {
-  const light = new THREE.PointLight(color, intensity, distance);
-  light.position.set(...position); scene.add(light);
-  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color }));
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), new THREE.MeshBasicMaterial({ color }));
   orb.position.set(...position); scene.add(orb);
-  return light;
+  return orb;
 }
 
-function makeBuilding(scene, x, z, w, d, h, seed = 0, detailed = true) {
+function makeBuilding(scene, x, z, w, d, h, seed = 0, detailed = true, windowInstances) {
   const palette = [0x15182e, 0x20213c, 0x161c34, 0x24203c];
   const wall = basic(palette[seed % palette.length], 0x090d22, 0.28, 0.48, 0.32);
   const frame = basic(0x101429, 0x20244c, 0.35, 0.65, 0.28);
-  const neon = [0x6d62ff, 0x40d9ff, 0xe65bca][seed % 3];
+  const neonIndex = seed % 3;
+  const neon = windowColors[neonIndex];
   addMesh(scene, new THREE.BoxGeometry(w, h, d), wall, [x, h / 2, z]);
   addMesh(scene, new THREE.BoxGeometry(w + 0.35, 0.18, d + 0.35), frame, [x, h, z]);
   addMesh(scene, new THREE.BoxGeometry(w + 0.18, 0.18, d + 0.18), new THREE.MeshBasicMaterial({ color: neon }), [x, 0.18, z], null, false);
   // Narrow luminous window strips create an anime-city skyline without heavy textures.
-  const windowMat = new THREE.MeshBasicMaterial({ color: neon });
   const rows = Math.max(2, Math.floor(h / (detailed ? 2.3 : 4.6)));
   const cols = Math.max(2, Math.floor(w / (detailed ? 1.5 : 4.2)));
   for (let row = 0; row < rows; row++) {
@@ -38,8 +49,8 @@ function makeBuilding(scene, x, z, w, d, h, seed = 0, detailed = true) {
       if ((row * 7 + col * 3 + seed) % 5 === 0) continue;
       const wx = x - w / 2 + (col + 0.5) * w / cols;
       const wy = 0.9 + row * (h - 1.5) / rows;
-      addMesh(scene, new THREE.BoxGeometry(0.12, 0.55, 0.035), windowMat, [wx, wy, z + d / 2 + 0.025], null, false);
-      if (detailed && col % 3 === 0) addMesh(scene, new THREE.BoxGeometry(0.08, 0.42, 0.035), windowMat, [wx, wy, z - d / 2 - 0.025], null, false);
+      queueWindow(windowInstances, neonIndex, wx, wy, z + d / 2 + 0.025);
+      if (detailed && col % 3 === 0) queueWindow(windowInstances, neonIndex, wx, wy, z - d / 2 - 0.025);
     }
   }
   if (seed % 2 === 0) {
@@ -59,7 +70,6 @@ function makeBeacon(scene, position, color, label) {
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.14, 2.3, 9, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, side: THREE.DoubleSide }));
   beam.position.y = 1.25; group.add(beam);
   const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({ color })); orb.position.y = 1.6; group.add(orb);
-  const light = new THREE.PointLight(color, 1.2, 6); light.position.y = 1.2; group.add(light);
   group.userData.label = label; group.userData.ring = ring; group.userData.phase = Math.random() * 6;
   scene.add(group);
   return group;
@@ -71,7 +81,6 @@ function makeTree(scene, x, z, hue = 0x3f9dba) {
   const leaf = basic(hue, hue, 0.35, 0.08, 0.85);
   const crown = addMesh(scene, new THREE.IcosahedronGeometry(0.72, 1), leaf, [x, 1.8, z], [0.8, 1.1, 0.8]);
   crown.castShadow = false;
-  const light = new THREE.PointLight(hue, 0.32, 4); light.position.set(x, 1.7, z); scene.add(light);
 }
 
 export function buildWorld(scene) {
@@ -143,14 +152,26 @@ export function buildWorld(scene) {
     [-49, -5, 14, 13, 42], [-48, 25, 13, 12, 30], [48, -12, 16, 12, 40], [49, 22, 14, 12, 33],
     [-13, 42, 12, 10, 25], [12, 43, 14, 12, 29], [-37, -42, 15, 13, 31], [38, -43, 16, 13, 38]
   ];
-  specs.forEach((b, i) => blockers.push(makeBuilding(scene, ...b, i)));
+  const windowInstances = [[], [], []];
+  specs.forEach((b, i) => blockers.push(makeBuilding(scene, ...b, i, true, windowInstances)));
   // Smaller distant silhouettes extend the skyline.
   for (let i = 0; i < 28; i++) {
     const angle = i / 28 * Math.PI * 2;
     const radius = 72 + (i % 4) * 6;
     const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
-    makeBuilding(scene, x, z, 9 + (i % 3) * 2, 10 + (i % 2) * 2, 18 + (i % 7) * 5, i + 3, false);
+    makeBuilding(scene, x, z, 9 + (i % 3) * 2, 10 + (i % 2) * 2, 18 + (i % 7) * 5, i + 3, false, windowInstances);
   }
+
+  // Draw all city windows in three instanced batches instead of hundreds of individual meshes.
+  windowInstances.forEach((matrices, index) => {
+    if (!matrices.length) return;
+    const batch = new THREE.InstancedMesh(windowGeometry, windowMaterials[index], matrices.length);
+    matrices.forEach((matrix, instanceIndex) => batch.setMatrixAt(instanceIndex, matrix));
+    batch.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    batch.castShadow = false;
+    batch.receiveShadow = false;
+    scene.add(batch);
+  });
 
   // Luminous garden trees.
   for (const [x, z] of [[-15, -22], [-19, 1], [17, -22], [19, 1], [-16, 25], [17, 27], [-6, -25], [7, -25], [-13, 16], [13, 18]]) {
@@ -195,5 +216,5 @@ export function buildWorld(scene) {
     { name: 'Royal Palace', position: new THREE.Vector3(0, 0, -29), radius: 4.0, type: 'queen' }
   ];
 
-  return { blockers, npcs, tokens, props, relayBeacon, archiveBeacon, garageBeacon, central, centralRing, plaza };
+  return { blockers, npcs, tokens, props, relayBeacon, archiveBeacon, garageBeacon, central, centralRing, plaza, moon };
 }
