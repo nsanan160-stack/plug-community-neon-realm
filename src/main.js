@@ -8,13 +8,14 @@ import './style.css';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game-canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+const isMobileDevice = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 700;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isMobileDevice, alpha: false, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.18;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.55));
+renderer.shadowMap.enabled = false;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileDevice ? 0.9 : 1.15));
 renderer.setSize(window.innerWidth, window.innerHeight);
 
 const scene = new THREE.Scene();
@@ -42,6 +43,21 @@ let verticalVelocity = 0;
 let grounded = true;
 let lastFrame = performance.now();
 let quality = 'medium';
+function applyQuality(nextQuality = quality) {
+  quality = nextQuality;
+  const dprLimit = quality === 'high'
+    ? (isMobileDevice ? 1.1 : 1.45)
+    : quality === 'low'
+      ? (isMobileDevice ? 0.72 : 0.85)
+      : (isMobileDevice ? 0.9 : 1.15);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprLimit));
+  // Keep shadows off in Balanced and Performance modes; they are expensive on phones.
+  renderer.shadowMap.enabled = quality === 'high' && !isMobileDevice;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  if (world.moon) world.moon.castShadow = renderer.shadowMap.enabled;
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+applyQuality(quality);
 let soundOn = true;
 let ambientOn = true;
 let abilityRing = null;
@@ -71,13 +87,18 @@ function setHero(id) {
 document.querySelectorAll('.character-option').forEach((button) => button.addEventListener('click', () => setHero(button.dataset.character)));
 setHero(selectedHero);
 
+let lastHudSignature = '';
 function updateHeroHud() {
   const spec = HEROES[selectedHero];
+  const abilityState = abilityCooldown <= 0 ? `READY · ${spec.key}` : `COOLDOWN ${Math.ceil(abilityCooldown)}s`;
+  const signature = `${selectedHero}|${abilityState}`;
+  if (signature === lastHudSignature) return;
+  lastHudSignature = signature;
   $('hero-name').textContent = spec.name;
   $('hero-role').textContent = spec.role;
   $('hero-mark').textContent = spec.mark;
   $('ability-name').textContent = spec.ability;
-  $('ability-state').textContent = abilityCooldown <= 0 ? `READY · ${spec.key}` : `COOLDOWN ${Math.ceil(abilityCooldown)}s`;
+  $('ability-state').textContent = abilityState;
 }
 
 function setMissionUI() {
@@ -146,10 +167,7 @@ $('sound-toggle').addEventListener('change', (e) => { soundOn = e.target.checked
 $('ambient-toggle').addEventListener('change', (e) => { ambientOn = e.target.checked; audio.setAmbient(ambientOn); });
 $('quality-select').addEventListener('change', (e) => {
   quality = e.target.value;
-  const ratio = quality === 'high' ? 1.8 : quality === 'low' ? 1 : 1.4;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, ratio));
-  renderer.shadowMap.enabled = quality !== 'low';
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  applyQuality(quality);
 });
 $('sensitivity-range').addEventListener('input', (e) => { controls.sensitivity = Number(e.target.value); });
 
@@ -172,7 +190,7 @@ function getTarget() {
     const npc = world.npcs.find((n) => n.id === 'soha');
     if (pos.distanceTo(npc.avatar.position) < 4.1) return { kind: 'npc', npc, label: 'TALK TO SOHA' };
   } else if (missionStage === 2) {
-    if (tokenCount >= 5 && pos.distanceTo(new THREE.Vector3(0, 0, 0)) < 4.5) return { kind: 'relay', label: 'ACTIVATE SKY RELAY' };
+    if (pos.lengthSq() < 4.5 * 4.5 && tokenCount >= 5) return { kind: 'relay', label: 'ACTIVATE SKY RELAY' };
     const soha = world.npcs.find((n) => n.id === 'soha');
     if (pos.distanceTo(soha.avatar.position) < 4.1) return { kind: 'hint', npc: soha, label: `TOKENS ${tokenCount}/5` };
   } else if (missionStage === 3) {
@@ -234,51 +252,55 @@ function useAbility() {
   if (selectedHero === 'soha') { verticalVelocity = 11; grounded = false; }
 }
 
-function collisionMove(next) {
+function collisionMove(x, z) {
   // Soft building boundaries keep the player out of solid city blocks.
   const r = 0.56;
   for (const b of world.blockers) {
-    if (next.x > b.minX - r && next.x < b.maxX + r && next.z > b.minZ - r && next.z < b.maxZ + r) return false;
+    if (x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r) return false;
   }
   return true;
 }
 
+const moveDirection = new THREE.Vector3();
 const clock = new THREE.Clock();
 function tick() {
   requestAnimationFrame(tick);
   const delta = Math.min(clock.getDelta(), 0.04);
   const elapsed = clock.elapsedTime;
-  world.central.rotation.y += delta * 0.18;
-  world.central.position.y = 2 + Math.sin(elapsed * 1.25) * 0.16;
-  world.centralRing.rotation.z += delta * 0.22;
-  [world.relayBeacon, world.archiveBeacon, world.garageBeacon, ...world.npcs.map((n) => n.beacon)].forEach((b) => {
-    b.userData.ring.rotation.z += delta * 0.55;
-    b.children[2].rotation.y += delta * 0.65;
-    b.children[2].position.y = 1.6 + Math.sin(elapsed * 2 + b.userData.phase) * 0.12;
-  });
-  world.tokens.forEach((token) => {
-    if (token.userData.collected) return;
-    token.userData.core.rotation.y += delta * 1.4;
-    token.position.y = 0.8 + Math.sin(elapsed * 2.2 + token.userData.phase) * 0.12;
-    token.rotation.y += delta * 0.35;
-  });
-  world.npcs.forEach((npc) => animateHero(npc.avatar, delta, false, false));
+  // The title and pause screens use a still world. Only animate scene objects during play.
+  if (isPlaying && !isPaused) {
+    world.central.rotation.y += delta * 0.18;
+    world.central.position.y = 2 + Math.sin(elapsed * 1.25) * 0.16;
+    world.centralRing.rotation.z += delta * 0.22;
+    [world.relayBeacon, world.archiveBeacon, world.garageBeacon, ...world.npcs.map((n) => n.beacon)].forEach((b) => {
+      b.userData.ring.rotation.z += delta * 0.55;
+      b.children[2].rotation.y += delta * 0.65;
+      b.children[2].position.y = 1.6 + Math.sin(elapsed * 2 + b.userData.phase) * 0.12;
+    });
+    world.tokens.forEach((token) => {
+      if (token.userData.collected) return;
+      token.userData.core.rotation.y += delta * 1.4;
+      token.position.y = 0.8 + Math.sin(elapsed * 2.2 + token.userData.phase) * 0.12;
+      token.rotation.y += delta * 0.35;
+    });
+    world.npcs.forEach((npc) => animateHero(npc.avatar, delta, false, false));
+  }
 
   if (isPlaying && !isPaused && player) {
     const move = controls.movement();
-    const forward = new THREE.Vector3(-Math.sin(controls.cameraYaw), 0, -Math.cos(controls.cameraYaw));
-    const right = new THREE.Vector3(Math.cos(controls.cameraYaw), 0, -Math.sin(controls.cameraYaw));
-    const direction = right.multiplyScalar(move.x).add(forward.multiplyScalar(-move.y));
-    if (direction.lengthSq() > 1) direction.normalize();
+    const sinYaw = Math.sin(controls.cameraYaw);
+    const cosYaw = Math.cos(controls.cameraYaw);
+    moveDirection.set(cosYaw * move.x + sinYaw * move.y, 0, -sinYaw * move.x + cosYaw * move.y);
+    if (moveDirection.lengthSq() > 1) moveDirection.normalize();
     const speedBoost = selectedHero === 'nostalgia' && abilityTime > 0 ? 2.85 : selectedHero === 'soha' && abilityTime > 0 ? 1.75 : 1;
     const speed = 5.25 * speedBoost;
     if (move.moving) {
-      const dx = direction.x * speed * delta, dz = direction.z * speed * delta;
-      const nextX = player.position.clone(); nextX.x += dx;
-      const nextZ = player.position.clone(); nextZ.z += dz;
-      if (collisionMove(nextX)) player.position.x = nextX.x;
-      if (collisionMove(nextZ)) player.position.z = nextZ.z;
-      player.rotation.y = Math.atan2(-direction.x, -direction.z);
+      const dx = moveDirection.x * speed * delta, dz = moveDirection.z * speed * delta;
+      const nextX = player.position.x + dx;
+      if (collisionMove(nextX, player.position.z)) player.position.x = nextX;
+      const nextZ = player.position.z + dz;
+      if (collisionMove(player.position.x, nextZ)) player.position.z = nextZ;
+      player.rotation.y = Math.atan2(-moveDirection.x, -moveDirection.z);
     }
     if (controls.consume('jump') && grounded) { verticalVelocity = 8.5; grounded = false; audio.jump(); }
     if (controls.consume('ability')) useAbility();
