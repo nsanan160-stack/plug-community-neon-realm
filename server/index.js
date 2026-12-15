@@ -193,7 +193,7 @@ io.on('connection', (socket) => {
   socket.data.rateStrikes = 0;
   socket.data.roomCode = null;
 
-  socket.on('room:public', async (acknowledge) => {
+  socket.on('room:public', async (_payload = {}, acknowledge) => {
     const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
     if (socket.data.roomKey || socket.data.joined) {
       reply({ ok: false, reason: 'This connection already selected a room.' });
