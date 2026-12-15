@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: write
-  workflows: write
 
 jobs:
   expand-and-build:
@@ -24,6 +23,7 @@ jobs:
           mkdir -p /tmp/plug-community-source
           tar -xzf /tmp/plug-community-source.tar.gz -C /tmp/plug-community-source
           cp -a /tmp/plug-community-source/. .
+          rm -f .github/workflows/verify.yml
           rm -rf .bootstrap BOOTSTRAP.md
 
       - name: Set up Node.js
