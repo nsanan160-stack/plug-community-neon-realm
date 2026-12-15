@@ -1,0 +1,349 @@
+import * as THREE from 'three';
+import { HEROES, createHero, animateHero } from './characters.js';
+import { buildWorld } from './world.js';
+import { Controls } from './controls.js';
+import { AudioWorld } from './audio.js';
+import { Multiplayer } from './multiplayer.js';
+import './style.css';
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('game-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.18;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.55));
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.1, 260);
+camera.position.set(0, 4.2, 8);
+const world = buildWorld(scene);
+const controls = new Controls(canvas, $('mobile-controls'));
+const audio = new AudioWorld();
+
+const storageKey = 'plug-neon-realm-save-v1';
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch { saved = {}; }
+let selectedHero = HEROES[saved.heroId] ? saved.heroId : 'natalisko';
+let player = null;
+let missionStage = Math.max(0, Math.min(4, Number(saved.missionStage) || 0));
+let collectedIds = new Set(Array.isArray(saved.collectedIds) ? saved.collectedIds : []);
+let tokenCount = collectedIds.size;
+let isPlaying = false;
+let isPaused = false;
+let toastTimer = 0;
+let abilityTime = 0;
+let abilityCooldown = 0;
+let jumpVelocity = 0;
+let verticalVelocity = 0;
+let grounded = true;
+let lastFrame = performance.now();
+let quality = 'medium';
+let soundOn = true;
+let ambientOn = true;
+let abilityRing = null;
+let lastSentRotation = 0;
+
+const multiplayer = new Multiplayer(scene, $('network-status'), () => ({
+  position: { x: player?.position.x || 0, y: player?.position.y || 0, z: player?.position.z || 0 },
+  rotation: player?.rotation.y || 0
+}));
+
+// Restore previously collected tokens without leaving invisible collision targets.
+for (const token of world.tokens) {
+  if (collectedIds.has(token.userData.id)) { token.visible = false; token.userData.collected = true; }
+}
+
+function persist() {
+  try { localStorage.setItem(storageKey, JSON.stringify({ heroId: selectedHero, missionStage, collectedIds: [...collectedIds] })); } catch { /* private browsing may disable storage */ }
+}
+
+function setHero(id) {
+  selectedHero = id;
+  document.querySelectorAll('.character-option').forEach((el) => el.classList.toggle('selected', el.dataset.character === id));
+  $('selected-bio').textContent = HEROES[id].bio;
+  persist();
+}
+
+document.querySelectorAll('.character-option').forEach((button) => button.addEventListener('click', () => setHero(button.dataset.character)));
+setHero(selectedHero);
+
+function updateHeroHud() {
+  const spec = HEROES[selectedHero];
+  $('hero-name').textContent = spec.name;
+  $('hero-role').textContent = spec.role;
+  $('hero-mark').textContent = spec.mark;
+  $('ability-name').textContent = spec.ability;
+  $('ability-state').textContent = abilityCooldown <= 0 ? `READY · ${spec.key}` : `COOLDOWN ${Math.ceil(abilityCooldown)}s`;
+}
+
+function setMissionUI() {
+  const steps = [
+    ['Find Nostalgia at the Memory Archive', 'Follow the cyan beacon to the west side of the plaza.', 0],
+    ['Meet Soha at the Volt Garage', 'The pink beacon marks the garage on the east side.', 1],
+    ['Collect 5 Plug tokens', `You have ${tokenCount} of 5. Look for golden sparks around the city.`, Math.min(5, tokenCount) / 5],
+    ['Activate the Sky Relay', 'Return to the glowing crystal in the central plaza.', 3],
+    ['Meet Natalisko at the Royal Palace', 'The Queen is waiting at the palace in the north.', 4]
+  ];
+  const step = missionStage >= 4 ? ['The Neon Realm is awake', 'Explore the city and collect the remaining Plug tokens.', 4] : steps[missionStage];
+  $('quest-title').textContent = step[0];
+  $('quest-hint').textContent = step[1];
+  $('quest-progress-fill').style.width = missionStage === 2 ? `${(tokenCount / 5) * 100}%` : `${missionStage / 4 * 100}%`;
+  $('token-count').textContent = tokenCount;
+  $('pause-token-count').textContent = tokenCount;
+  $('pause-mission-state').textContent = missionStage === 4 ? 'COMPLETE' : 'IN PROGRESS';
+}
+
+function spawnPlayer() {
+  if (player) scene.remove(player);
+  player = createHero(selectedHero);
+  const spawn = new THREE.Vector3(0, 0, 9.5);
+  player.position.copy(spawn);
+  scene.add(player);
+  controls.cameraYaw = 0;
+  updateHeroHud();
+}
+
+function enterGame() {
+  audio.start();
+  spawnPlayer();
+  isPlaying = true; isPaused = false;
+  $('start-screen').classList.add('hidden');
+  $('loading-screen').classList.add('hidden');
+  $('hud').classList.remove('hidden');
+  $('pause-screen').classList.add('hidden');
+  $('settings-screen').classList.add('hidden');
+  $('mission-complete').classList.add('hidden');
+  setMissionUI();
+  multiplayer.connect(selectedHero);
+  showToast(`Welcome, ${HEROES[selectedHero].name}. The Neon Realm is yours.`);
+}
+
+$('start-button').addEventListener('click', enterGame);
+$('pause-button').addEventListener('click', pauseGame);
+$('resume-button').addEventListener('click', resumeGame);
+$('settings-button').addEventListener('click', () => { $('pause-screen').classList.add('hidden'); $('settings-screen').classList.remove('hidden'); });
+$('settings-back').addEventListener('click', () => { $('settings-screen').classList.add('hidden'); $('pause-screen').classList.remove('hidden'); });
+$('restart-button').addEventListener('click', () => {
+  isPlaying = false; isPaused = false; $('hud').classList.add('hidden'); $('pause-screen').classList.add('hidden'); $('settings-screen').classList.add('hidden'); $('start-screen').classList.remove('hidden');
+  multiplayer.disconnect();
+});
+$('continue-button').addEventListener('click', () => { $('mission-complete').classList.add('hidden'); isPaused = false; });
+window.addEventListener('plug-pause', () => { if (isPlaying && !isPaused) pauseGame(); else if (isPlaying && isPaused) resumeGame(); });
+
+function pauseGame() {
+  if (!isPlaying || isPaused) return;
+  isPaused = true;
+  $('pause-screen').classList.remove('hidden');
+  $('pause-token-count').textContent = tokenCount;
+}
+function resumeGame() { isPaused = false; $('pause-screen').classList.add('hidden'); $('settings-screen').classList.add('hidden'); }
+
+$('sound-toggle').addEventListener('change', (e) => { soundOn = e.target.checked; audio.setEnabled(soundOn); });
+$('ambient-toggle').addEventListener('change', (e) => { ambientOn = e.target.checked; audio.setAmbient(ambientOn); });
+$('quality-select').addEventListener('change', (e) => {
+  quality = e.target.value;
+  const ratio = quality === 'high' ? 1.8 : quality === 'low' ? 1 : 1.4;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, ratio));
+  renderer.shadowMap.enabled = quality !== 'low';
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+$('sensitivity-range').addEventListener('input', (e) => { controls.sensitivity = Number(e.target.value); });
+
+function showToast(message) {
+  const node = $('toast'); node.textContent = message; node.classList.remove('hidden'); toastTimer = 3.5;
+}
+function setInteraction(label) {
+  $('interaction-label').textContent = label;
+  $('interaction-prompt').classList.remove('hidden');
+}
+function hideInteraction() { $('interaction-prompt').classList.add('hidden'); }
+
+function getTarget() {
+  if (!player) return null;
+  const pos = player.position;
+  if (missionStage === 0) {
+    const npc = world.npcs.find((n) => n.id === 'nostalgia');
+    if (pos.distanceTo(npc.avatar.position) < 4.1) return { kind: 'npc', npc, label: 'TALK TO NOSTALGIA' };
+  } else if (missionStage === 1) {
+    const npc = world.npcs.find((n) => n.id === 'soha');
+    if (pos.distanceTo(npc.avatar.position) < 4.1) return { kind: 'npc', npc, label: 'TALK TO SOHA' };
+  } else if (missionStage === 2) {
+    if (tokenCount >= 5 && pos.distanceTo(new THREE.Vector3(0, 0, 0)) < 4.5) return { kind: 'relay', label: 'ACTIVATE SKY RELAY' };
+    const soha = world.npcs.find((n) => n.id === 'soha');
+    if (pos.distanceTo(soha.avatar.position) < 4.1) return { kind: 'hint', npc: soha, label: `TOKENS ${tokenCount}/5` };
+  } else if (missionStage === 3) {
+    const npc = world.npcs.find((n) => n.id === 'natalisko');
+    if (pos.distanceTo(npc.avatar.position) < 4.5) return { kind: 'npc', npc, label: 'MEET THE QUEEN' };
+  } else {
+    const nearest = world.npcs.map((npc) => ({ npc, d: pos.distanceTo(npc.avatar.position) })).sort((a, b) => a.d - b.d)[0];
+    if (nearest && nearest.d < 3.8) return { kind: 'free', npc: nearest.npc, label: `TALK TO ${nearest.npc.name.toUpperCase()}` };
+  }
+  return null;
+}
+
+function interact(target) {
+  if (!target) return;
+  audio.interact();
+  if (target.kind === 'hint') { showToast(`Soha: ${target.npc.line}`); return; }
+  if (target.kind === 'relay') {
+    missionStage = 3; persist(); setMissionUI();
+    showToast('SKY RELAY ONLINE. A royal signal is coming from the palace.');
+    audio.ability();
+    const burst = new THREE.PointLight(0x7be9ff, 7, 45); burst.position.set(0, 5, 0); scene.add(burst);
+    setTimeout(() => scene.remove(burst), 900);
+    return;
+  }
+  if (target.kind === 'free') { showToast(`${target.npc.name}: ${target.npc.line}`); return; }
+  if (missionStage === 0 && target.npc.id === 'nostalgia') {
+    showToast(`Nostalgia: ${target.npc.line}`); missionStage = 1;
+  } else if (missionStage === 1 && target.npc.id === 'soha') {
+    showToast(`Soha: ${target.npc.line}`); missionStage = 2;
+  } else if (missionStage === 3 && target.npc.id === 'natalisko') {
+    showToast(`Natalisko: The realm shines because you stood together. Welcome home, Plug Community.`);
+    missionStage = 4;
+    setTimeout(() => { $('mission-complete').classList.remove('hidden'); isPaused = true; }, 950);
+  }
+  persist(); setMissionUI();
+}
+
+function collectToken(token) {
+  if (token.userData.collected) return;
+  token.userData.collected = true; token.visible = false;
+  collectedIds.add(token.userData.id); tokenCount = collectedIds.size;
+  audio.collect(); persist(); setMissionUI();
+  showToast(`+1 PLUG TOKEN  ·  ${tokenCount}/5`);
+  if (missionStage === 2 && tokenCount >= 5) showToast('Five tokens gathered. Return to the central Sky Relay.');
+}
+
+function useAbility() {
+  if (abilityCooldown > 0) return;
+  abilityTime = 1.35; abilityCooldown = 8;
+  audio.ability();
+  const ringMaterial = new THREE.MeshBasicMaterial({ color: HEROES[selectedHero].colors.glow, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+  abilityRing = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.045, 7, 48), ringMaterial);
+  abilityRing.rotation.x = Math.PI / 2; abilityRing.position.set(player.position.x, 0.12, player.position.z); scene.add(abilityRing);
+  const names = { natalisko: 'ROYAL PULSE', nostalgia: 'ECHO DASH', soha: 'VOLT BREAK' };
+  showToast(`${names[selectedHero]} ACTIVATED`);
+  if (selectedHero === 'natalisko') {
+    world.tokens.forEach((token) => { if (!token.userData.collected && token.position.distanceTo(player.position) < 7.5) collectToken(token); });
+  }
+  if (selectedHero === 'soha') { verticalVelocity = 11; grounded = false; }
+}
+
+function collisionMove(next) {
+  // Soft building boundaries keep the player out of solid city blocks.
+  const r = 0.56;
+  for (const b of world.blockers) {
+    if (next.x > b.minX - r && next.x < b.maxX + r && next.z > b.minZ - r && next.z < b.maxZ + r) return false;
+  }
+  return true;
+}
+
+const clock = new THREE.Clock();
+function tick() {
+  requestAnimationFrame(tick);
+  const delta = Math.min(clock.getDelta(), 0.04);
+  const elapsed = clock.elapsedTime;
+  world.central.rotation.y += delta * 0.18;
+  world.central.position.y = 2 + Math.sin(elapsed * 1.25) * 0.16;
+  world.centralRing.rotation.z += delta * 0.22;
+  [world.relayBeacon, world.archiveBeacon, world.garageBeacon, ...world.npcs.map((n) => n.beacon)].forEach((b) => {
+    b.userData.ring.rotation.z += delta * 0.55;
+    b.children[2].rotation.y += delta * 0.65;
+    b.children[2].position.y = 1.6 + Math.sin(elapsed * 2 + b.userData.phase) * 0.12;
+  });
+  world.tokens.forEach((token) => {
+    if (token.userData.collected) return;
+    token.userData.core.rotation.y += delta * 1.4;
+    token.position.y = 0.8 + Math.sin(elapsed * 2.2 + token.userData.phase) * 0.12;
+    token.rotation.y += delta * 0.35;
+  });
+  world.npcs.forEach((npc) => animateHero(npc.avatar, delta, false, false));
+
+  if (isPlaying && !isPaused && player) {
+    const move = controls.movement();
+    const forward = new THREE.Vector3(-Math.sin(controls.cameraYaw), 0, -Math.cos(controls.cameraYaw));
+    const right = new THREE.Vector3(Math.cos(controls.cameraYaw), 0, -Math.sin(controls.cameraYaw));
+    const direction = right.multiplyScalar(move.x).add(forward.multiplyScalar(-move.y));
+    if (direction.lengthSq() > 1) direction.normalize();
+    const speedBoost = selectedHero === 'nostalgia' && abilityTime > 0 ? 2.85 : selectedHero === 'soha' && abilityTime > 0 ? 1.75 : 1;
+    const speed = 5.25 * speedBoost;
+    if (move.moving) {
+      const dx = direction.x * speed * delta, dz = direction.z * speed * delta;
+      const nextX = player.position.clone(); nextX.x += dx;
+      const nextZ = player.position.clone(); nextZ.z += dz;
+      if (collisionMove(nextX)) player.position.x = nextX.x;
+      if (collisionMove(nextZ)) player.position.z = nextZ.z;
+      player.rotation.y = Math.atan2(-direction.x, -direction.z);
+    }
+    if (controls.consume('jump') && grounded) { verticalVelocity = 8.5; grounded = false; audio.jump(); }
+    if (controls.consume('ability')) useAbility();
+    const target = getTarget();
+    if (target) setInteraction(target.label); else hideInteraction();
+    if (controls.consume('interact')) interact(target);
+
+    if (!grounded) {
+      verticalVelocity -= 20 * delta;
+      player.position.y += verticalVelocity * delta;
+      if (player.position.y <= 0) { player.position.y = 0; verticalVelocity = 0; grounded = true; }
+    }
+    player.position.x = THREE.MathUtils.clamp(player.position.x, -86, 86);
+    player.position.z = THREE.MathUtils.clamp(player.position.z, -86, 86);
+    animateHero(player, delta, move.moving, abilityTime > 0);
+
+    world.tokens.forEach((token) => {
+      if (!token.userData.collected && Math.hypot(token.position.x - player.position.x, token.position.z - player.position.z) < 1.18 && Math.abs(token.position.y - player.position.y) < 1.8) collectToken(token);
+    });
+    if (abilityTime > 0) abilityTime = Math.max(0, abilityTime - delta);
+    if (abilityCooldown > 0) abilityCooldown = Math.max(0, abilityCooldown - delta);
+    if (abilityRing) {
+      const progress = 1 - abilityTime / 1.35;
+      abilityRing.position.set(player.position.x, 0.13, player.position.z);
+      abilityRing.scale.setScalar(1 + progress * 5.5);
+      abilityRing.material.opacity = Math.max(0, 0.9 * (1 - progress));
+      if (abilityTime <= 0) { scene.remove(abilityRing); abilityRing.geometry.dispose(); abilityRing.material.dispose(); abilityRing = null; }
+    }
+    if (toastTimer > 0) { toastTimer -= delta; if (toastTimer <= 0) $('toast').classList.add('hidden'); }
+    updateHeroHud();
+    multiplayer.update(delta, selectedHero);
+  }
+
+  if (player) {
+    const distance = controls.cameraDistance;
+    const pitch = controls.cameraPitch;
+    const horizontal = Math.cos(pitch) * distance;
+    const desired = new THREE.Vector3(
+      player.position.x + Math.sin(controls.cameraYaw) * horizontal,
+      player.position.y + 2.1 + Math.sin(pitch) * distance,
+      player.position.z + Math.cos(controls.cameraYaw) * horizontal
+    );
+    camera.position.lerp(desired, Math.min(1, delta * 5.5));
+    camera.lookAt(player.position.x, player.position.y + 1.18, player.position.z);
+  }
+  if (!isPaused) renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// A brief boot screen makes initialisation visible instead of presenting a frozen canvas.
+let boot = 0;
+const bootTimer = setInterval(() => {
+  boot = Math.min(100, boot + 25); $('loading-bar').style.width = `${boot}%`;
+  $('loading-status').textContent = ['Waking the city…', 'Forging the heroes…', 'Lighting the plaza…', 'Realm ready.'][Math.min(3, boot / 25 - 1)];
+  if (boot >= 100) {
+    clearInterval(bootTimer);
+    $('loading-screen').classList.add('hidden');
+    $('start-screen').classList.remove('hidden');
+  }
+}, 90);
+
+setMissionUI();
+updateHeroHud();
+tick();

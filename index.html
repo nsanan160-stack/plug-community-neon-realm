@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#080817" />
+    <meta name="description" content="Plug Community: The Neon Realm — a playable 3D anime adventure." />
+    <title>PLUG COMMUNITY — THE NEON REALM</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Orbitron:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="game-root">
+      <canvas id="game-canvas" aria-label="Plug Community 3D game world"></canvas>
+      <div id="ui-layer">
+        <section id="loading-screen" class="screen">
+          <div class="loader-mark"><span>✦</span></div>
+          <p class="eyebrow">PLUG COMMUNITY ORIGINAL</p>
+          <h1>THE NEON <em>REALM</em></h1>
+          <div class="loading-track"><div id="loading-bar"></div></div>
+          <p id="loading-status">Waking the city…</p>
+        </section>
+
+        <section id="start-screen" class="screen hidden">
+          <div class="start-copy">
+            <p class="eyebrow">A THREE-HERO ADVENTURE</p>
+            <h1>PLUG COMMUNITY<br /><em>THE NEON REALM</em></h1>
+            <p class="intro">A city between starlight and memory. Three sparks. One community. Your story starts here.</p>
+          </div>
+          <div class="character-picker">
+            <div class="picker-heading"><span>CHOOSE YOUR HERO</span><small>01 / 03</small></div>
+            <div class="character-options">
+              <button class="character-option selected" data-character="natalisko">
+                <span class="character-symbol queen-symbol">♛</span><strong>NATALISKO</strong><small>THE QUEEN</small><i>Royal Pulse</i>
+              </button>
+              <button class="character-option" data-character="nostalgia">
+                <span class="character-symbol nostalgia-symbol">✧</span><strong>NOSTALGIA</strong><small>THE MEMORY KEEPER</small><i>Echo Dash</i>
+              </button>
+              <button class="character-option" data-character="soha">
+                <span class="character-symbol soha-symbol">⚡</span><strong>SOHA</strong><small>THE VOLT RUNNER</small><i>Volt Break</i>
+              </button>
+            </div>
+            <div class="selected-bio" id="selected-bio">A sovereign of luminous will. Her presence turns darkness into a kingdom.</div>
+            <button id="start-button" class="primary-button">ENTER THE REALM <span>↗</span></button>
+            <p class="microcopy">No installation · Browser 3D · Progress saved on this device</p>
+          </div>
+          <div class="version-label">NEON REALM / BUILD 01</div>
+        </section>
+
+        <section id="hud" class="hidden">
+          <header class="hud-top">
+            <div class="brand-lockup"><span class="brand-icon">✦</span><div><b>PLUG COMMUNITY</b><small>THE NEON REALM</small></div></div>
+            <div class="quest-card"><small>MAIN MISSION · THE THREE SPARKS</small><strong id="quest-title">Find Nostalgia at the Memory Archive</strong><div class="quest-progress"><span id="quest-progress-fill"></span></div><p id="quest-hint">Follow the violet beacon.</p></div>
+            <div class="hud-actions"><div class="token-counter"><span>✧</span><b id="token-count">0</b><small>PLUG</small></div><button class="icon-button" id="pause-button" aria-label="Pause">Ⅱ</button></div>
+          </header>
+          <div class="bottom-left"><div class="hero-tag"><span id="hero-mark">♛</span><div><b id="hero-name">NATALISKO</b><small id="hero-role">THE QUEEN</small></div></div><div class="ability-meter"><div><small>ABILITY</small><b id="ability-name">ROYAL PULSE</b></div><span id="ability-state">READY · Q</span></div></div>
+          <div id="interaction-prompt" class="interaction-prompt hidden"><span> E </span><b id="interaction-label">INTERACT</b></div>
+          <div class="toast hidden" id="toast"></div>
+          <div class="mobile-controls" id="mobile-controls">
+            <div class="stick-zone" id="stick-zone"><div id="stick-knob"></div></div>
+            <div class="mobile-actions"><button id="mobile-jump" aria-label="Jump">↑</button><button id="mobile-ability" aria-label="Use ability">✦</button><button id="mobile-interact" aria-label="Interact">E</button></div>
+          </div>
+          <div id="network-status" class="network-status">SOLO MODE · MULTIPLAYER SERVER NOT CONFIGURED</div>
+          <div class="desktop-help">WASD MOVE <i>·</i> SPACE JUMP <i>·</i> Q ABILITY <i>·</i> E INTERACT <i>·</i> DRAG CAMERA</div>
+        </section>
+
+        <section id="pause-screen" class="overlay-screen hidden">
+          <div class="menu-panel">
+            <p class="eyebrow">TAKE A BREATH</p><h2>REALM <em>PAUSED</em></h2>
+            <div class="menu-stats"><span>PLUG TOKENS <b id="pause-token-count">0</b></span><span>MISSION <b id="pause-mission-state">IN PROGRESS</b></span></div>
+            <button class="primary-button" id="resume-button">RESUME GAME <span>↗</span></button>
+            <button class="secondary-button" id="settings-button">SETTINGS</button>
+            <button class="secondary-button" id="restart-button">RETURN TO TITLE</button>
+          </div>
+        </section>
+
+        <section id="settings-screen" class="overlay-screen hidden">
+          <div class="menu-panel settings-panel">
+            <p class="eyebrow">MAKE IT YOURS</p><h2>REALM <em>SETTINGS</em></h2>
+            <label class="setting-row"><span>Sound effects</span><input type="checkbox" id="sound-toggle" checked /></label>
+            <label class="setting-row"><span>Ambient audio</span><input type="checkbox" id="ambient-toggle" checked /></label>
+            <label class="setting-row"><span>Visual quality</span><select id="quality-select"><option value="high">High</option><option value="medium" selected>Balanced</option><option value="low">Performance</option></select></label>
+            <label class="setting-row"><span>Camera sensitivity</span><input type="range" id="sensitivity-range" min="0.5" max="2" step="0.1" value="1" /></label>
+            <button class="primary-button" id="settings-back">BACK TO GAME <span>↗</span></button>
+          </div>
+        </section>
+
+        <section id="mission-complete" class="overlay-screen hidden">
+          <div class="menu-panel complete-panel"><div class="complete-star">✦</div><p class="eyebrow">THE CITY REMEMBERS</p><h2>THREE SPARKS.<br /><em>ONE LIGHT.</em></h2><p>The relay is awake. Natalisko, Nostalgia and Soha stand together — and the Neon Realm has a future.</p><div class="reward-line">✧ <b>+250 COMMUNITY XP</b></div><button class="primary-button" id="continue-button">KEEP EXPLORING <span>↗</span></button></div>
+        </section>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
