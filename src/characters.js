@@ -163,7 +163,6 @@ export function makeToken() {
   group.add(core);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.025, 7, 24), new THREE.MeshBasicMaterial({ color: 0xffd978 }));
   ring.rotation.x = Math.PI / 2; group.add(ring);
-  const light = new THREE.PointLight(0xffc95e, 1.3, 3.5); light.position.y = 0.25; group.add(light);
   group.userData.core = core;
   group.userData.phase = Math.random() * 6;
   return group;
