@@ -12,8 +12,10 @@ export class Multiplayer {
     this.lastSent = 0;
     this.playerCount = 0;
     this.shuttingDown = false;
+    this.roomIntent = { type: 'public' };
+    this.roomType = 'public';
+    this.callbacks = {};
 
-    // Connect to the single persistent Socket.IO host configured at deployment.
     this.url = import.meta.env.VITE_MULTIPLAYER_URL || '';
     this.path = '/socket.io';
     this.setStatus(this.url ? 'COMMUNITY LOBBY · CONNECT WHEN YOU ENTER' : 'MULTIPLAYER SERVER NOT CONFIGURED');
@@ -26,22 +28,31 @@ export class Multiplayer {
   updateStatus() {
     if (!this.connected) return;
     const count = this.playerCount;
-    this.setStatus(`ONLINE · ${count} ${count === 1 ? 'PLAYER' : 'PLAYERS'} IN LOBBY`);
+    const place = this.roomType === 'private' ? 'PRIVATE ROOM' : 'PUBLIC LOBBY';
+    this.setStatus(`ONLINE · ${count} ${count === 1 ? 'PLAYER' : 'PLAYERS'} · ${place}`);
   }
 
-  connect(heroId) {
+  connect(heroId, roomIntent = { type: 'public' }, callbacks = {}) {
     if (!this.url) {
       this.setStatus('MULTIPLAYER SERVER NOT CONFIGURED');
       return;
     }
     if (this.socket) return;
+
+    this.roomIntent = roomIntent?.type === 'create'
+      ? { type: 'create' }
+      : roomIntent?.type === 'join'
+        ? { type: 'join', inviteCode: String(roomIntent.inviteCode || '').toUpperCase() }
+        : { type: 'public' };
+    this.callbacks = callbacks || {};
     this.shuttingDown = false;
-    this.setStatus('CONNECTING TO COMMUNITY LOBBY…');
+    this.setStatus(this.roomIntent.type === 'public'
+      ? 'CONNECTING TO PUBLIC LOBBY…'
+      : 'CONNECTING TO PRIVATE ROOM…');
 
     this.socket = io(this.url, {
       path: this.path,
       auth: (callback) => {
-        // Every initial connection and reconnect gets a fresh, single-use ticket.
         fetch('/api/multiplayer-ticket', {
           method: 'POST',
           credentials: 'same-origin',
@@ -69,20 +80,8 @@ export class Multiplayer {
     this.socket.on('connect', () => {
       this.connected = true;
       this.lastSent = 0;
-      this.setStatus('JOINING COMMUNITY LOBBY…');
-      const player = this.getPlayerState();
-      this.socket.emit('player:join', {
-        heroId,
-        position: player.position,
-        rotation: player.rotation
-      }, (result) => {
-        if (!result?.ok) {
-          this.setStatus(result?.reason || 'COULD NOT JOIN COMMUNITY LOBBY');
-          return;
-        }
-        this.playerCount = result.playerCount || 1;
-        this.updateStatus();
-      });
+      this.setStatus('OPENING YOUR ROOM…');
+      this.selectRoomAndJoin(heroId);
     });
 
     this.socket.on('connect_error', () => {
@@ -90,13 +89,11 @@ export class Multiplayer {
       this.setStatus('RECONNECTING TO COMMUNITY LOBBY…');
     });
 
-    this.socket.on('disconnect', (reason) => {
+    this.socket.on('disconnect', () => {
       this.connected = false;
       this.playerCount = 0;
       this.clearRemotes();
-      if (!this.shuttingDown) {
-        this.setStatus('CONNECTION LOST · RECONNECTING…');
-      }
+      if (!this.shuttingDown) this.setStatus('CONNECTION LOST · RECONNECTING…');
     });
 
     this.socket.on('players:current', (players = []) => {
@@ -126,10 +123,57 @@ export class Multiplayer {
     });
 
     this.socket.on('player:left', ({ id } = {}) => this.removeRemote(id));
+  }
 
-    this.socket.on('lobby:full', () => {
-      this.setStatus('COMMUNITY LOBBY IS FULL');
-    });
+  selectRoomAndJoin(heroId) {
+    const socket = this.socket;
+    if (!socket?.connected) return;
+
+    const completeRoomSelection = (result, wasCreated = false) => {
+      if (!result?.ok) {
+        const message = result?.reason || 'Could not enter that room.';
+        this.setStatus('ROOM NOT AVAILABLE');
+        this.callbacks.onRoomError?.(message);
+        socket.disconnect();
+        return;
+      }
+
+      this.roomType = result.roomType || 'public';
+      if (wasCreated && result.inviteCode) {
+        // Keep this room for reconnects; it remains reserved briefly if its members disconnect.
+        this.roomIntent = { type: 'join', inviteCode: result.inviteCode };
+      }
+      this.callbacks.onRoomReady?.({
+        type: this.roomType,
+        inviteCode: result.inviteCode || this.roomIntent.inviteCode || '',
+        created: wasCreated
+      });
+
+      const state = this.getPlayerState();
+      socket.emit('player:join', {
+        heroId,
+        position: state.position,
+        rotation: state.rotation
+      }, (joinResult) => {
+        if (!joinResult?.ok) {
+          const message = joinResult?.reason || 'Could not join this room.';
+          this.setStatus('COULD NOT JOIN ROOM');
+          this.callbacks.onRoomError?.(message);
+          socket.disconnect();
+          return;
+        }
+        this.playerCount = joinResult.playerCount || 1;
+        this.updateStatus();
+      });
+    };
+
+    if (this.roomIntent.type === 'create') {
+      socket.emit('room:create', {}, (result) => completeRoomSelection(result, true));
+    } else if (this.roomIntent.type === 'join') {
+      socket.emit('room:join', { inviteCode: this.roomIntent.inviteCode }, (result) => completeRoomSelection(result, false));
+    } else {
+      socket.emit('room:public', {}, (result) => completeRoomSelection(result, false));
+    }
   }
 
   addRemote(player) {
