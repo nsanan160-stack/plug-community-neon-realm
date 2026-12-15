@@ -7,14 +7,34 @@ const basic = (color, emissive = 0x000000, intensity = 0, metalness = 0.2, rough
 const windowGeometry = new THREE.BoxGeometry(0.12, 0.55, 0.035);
 const windowColors = [0x6d62ff, 0x40d9ff, 0xe65bca];
 const windowMaterials = windowColors.map((color) => new THREE.MeshBasicMaterial({ color }));
+const buildingPalette = [0x15182e, 0x20213c, 0x161c34, 0x24203c];
+const wallGeometry = new THREE.BoxGeometry(1, 1, 1);
+const antennaGeometry = new THREE.CylinderGeometry(0.045, 0.08, 1.7, 6);
+const wallMaterials = buildingPalette.map((color) => basic(color, 0x090d22, 0.28, 0.48, 0.32));
+const frameMaterial = basic(0x101429, 0x20244c, 0.35, 0.65, 0.28);
+const neonMaterials = windowColors.map((color) => new THREE.MeshBasicMaterial({ color }));
 const instanceDummy = new THREE.Object3D();
 
-function queueWindow(instances, colorIndex, x, y, z) {
+function queueTransform(instances, x, y, z, sx, sy, sz) {
   instanceDummy.position.set(x, y, z);
-  instanceDummy.scale.set(1, 1, 1);
+  instanceDummy.scale.set(sx, sy, sz);
   instanceDummy.rotation.set(0, 0, 0);
   instanceDummy.updateMatrix();
-  instances[colorIndex].push(instanceDummy.matrix.clone());
+  instances.push(instanceDummy.matrix.clone());
+}
+
+function queueWindow(instances, colorIndex, x, y, z) {
+  queueTransform(instances[colorIndex], x, y, z, 1, 1, 1);
+}
+
+function addInstanceBatch(scene, geometry, material, matrices) {
+  if (!matrices.length) return;
+  const batch = new THREE.InstancedMesh(geometry, material, matrices.length);
+  matrices.forEach((matrix, index) => batch.setMatrixAt(index, matrix));
+  batch.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+  batch.castShadow = false;
+  batch.receiveShadow = true;
+  scene.add(batch);
 }
 
 function addMesh(scene, geo, material, position, scale, cast = true) {
@@ -32,15 +52,11 @@ function addLamp(scene, position, color, intensity = 1.3, distance = 8) {
   return orb;
 }
 
-function makeBuilding(scene, x, z, w, d, h, seed = 0, detailed = true, windowInstances) {
-  const palette = [0x15182e, 0x20213c, 0x161c34, 0x24203c];
-  const wall = basic(palette[seed % palette.length], 0x090d22, 0.28, 0.48, 0.32);
-  const frame = basic(0x101429, 0x20244c, 0.35, 0.65, 0.28);
+function makeBuilding(scene, x, z, w, d, h, seed = 0, detailed = true, windowInstances, buildingInstances) {
   const neonIndex = seed % 3;
-  const neon = windowColors[neonIndex];
-  addMesh(scene, new THREE.BoxGeometry(w, h, d), wall, [x, h / 2, z]);
-  addMesh(scene, new THREE.BoxGeometry(w + 0.35, 0.18, d + 0.35), frame, [x, h, z]);
-  addMesh(scene, new THREE.BoxGeometry(w + 0.18, 0.18, d + 0.18), new THREE.MeshBasicMaterial({ color: neon }), [x, 0.18, z], null, false);
+  queueTransform(buildingInstances.walls[seed % buildingPalette.length], x, h / 2, z, w, h, d);
+  queueTransform(buildingInstances.frames, x, h, z, w + 0.35, 0.18, d + 0.35);
+  queueTransform(buildingInstances.baseStrips[neonIndex], x, 0.18, z, w + 0.18, 0.18, d + 0.18);
   // Narrow luminous window strips create an anime-city skyline without heavy textures.
   const rows = Math.max(2, Math.floor(h / (detailed ? 2.3 : 4.6)));
   const cols = Math.max(2, Math.floor(w / (detailed ? 1.5 : 4.2)));
@@ -54,10 +70,10 @@ function makeBuilding(scene, x, z, w, d, h, seed = 0, detailed = true, windowIns
     }
   }
   if (seed % 2 === 0) {
-    addMesh(scene, new THREE.BoxGeometry(0.08, h * 0.75, 0.08), new THREE.MeshBasicMaterial({ color: neon }), [x + w / 2 + 0.07, h * 0.55, z], null, false);
+    queueTransform(buildingInstances.stripes[neonIndex], x + w / 2 + 0.07, h * 0.55, z, 0.08, h * 0.75, 0.08);
   }
   // Rooftop antenna.
-  addMesh(scene, new THREE.CylinderGeometry(0.045, 0.08, 1.7, 6), frame, [x, h + 0.9, z]);
+  queueTransform(buildingInstances.antennas, x, h + 0.9, z, 1, 1, 1);
   if (detailed) addLamp(scene, [x, h + 1.8, z], neon, 0.55, 9);
   return { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 };
 }
@@ -153,25 +169,31 @@ export function buildWorld(scene) {
     [-13, 42, 12, 10, 25], [12, 43, 14, 12, 29], [-37, -42, 15, 13, 31], [38, -43, 16, 13, 38]
   ];
   const windowInstances = [[], [], []];
-  specs.forEach((b, i) => blockers.push(makeBuilding(scene, ...b, i, true, windowInstances)));
+  const buildingInstances = {
+    walls: [[], [], [], []],
+    frames: [],
+    baseStrips: [[], [], []],
+    stripes: [[], [], []],
+    antennas: []
+  };
+  specs.forEach((b, i) => blockers.push(makeBuilding(scene, ...b, i, true, windowInstances, buildingInstances)));
   // Smaller distant silhouettes extend the skyline.
   for (let i = 0; i < 28; i++) {
     const angle = i / 28 * Math.PI * 2;
     const radius = 72 + (i % 4) * 6;
     const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
-    makeBuilding(scene, x, z, 9 + (i % 3) * 2, 10 + (i % 2) * 2, 18 + (i % 7) * 5, i + 3, false, windowInstances);
+    makeBuilding(scene, x, z, 9 + (i % 3) * 2, 10 + (i % 2) * 2, 18 + (i % 7) * 5, i + 3, false, windowInstances, buildingInstances);
   }
 
+  // City blocks and facade details are static; batch repeated geometry into a few draw calls.
+  buildingInstances.walls.forEach((matrices, index) => addInstanceBatch(scene, wallGeometry, wallMaterials[index], matrices));
+  addInstanceBatch(scene, wallGeometry, frameMaterial, buildingInstances.frames);
+  buildingInstances.baseStrips.forEach((matrices, index) => addInstanceBatch(scene, wallGeometry, neonMaterials[index], matrices));
+  buildingInstances.stripes.forEach((matrices, index) => addInstanceBatch(scene, wallGeometry, neonMaterials[index], matrices));
+  addInstanceBatch(scene, antennaGeometry, frameMaterial, buildingInstances.antennas);
+
   // Draw all city windows in three instanced batches instead of hundreds of individual meshes.
-  windowInstances.forEach((matrices, index) => {
-    if (!matrices.length) return;
-    const batch = new THREE.InstancedMesh(windowGeometry, windowMaterials[index], matrices.length);
-    matrices.forEach((matrix, instanceIndex) => batch.setMatrixAt(instanceIndex, matrix));
-    batch.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-    batch.castShadow = false;
-    batch.receiveShadow = false;
-    scene.add(batch);
-  });
+  windowInstances.forEach((matrices, index) => addInstanceBatch(scene, windowGeometry, windowMaterials[index], matrices));
 
   // Luminous garden trees.
   for (const [x, z] of [[-15, -22], [-19, 1], [17, -22], [19, 1], [-16, 25], [17, 27], [-6, -25], [7, -25], [-13, 16], [13, 18]]) {
