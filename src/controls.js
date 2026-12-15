@@ -6,6 +6,7 @@ export class Controls {
     this.abilityQueued = false;
     this.interactQueued = false;
     this.dragging = false;
+    this.pointerId = null;
     this.lastPointer = { x: 0, y: 0 };
     this.cameraYaw = 0;
     this.cameraPitch = 0.23;
@@ -21,6 +22,7 @@ export class Controls {
       const key = e.key.toLowerCase();
       if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) e.preventDefault();
       this.keys.add(key);
+      if (e.repeat) return;
       if (key === ' ') this.jumpQueued = true;
       if (key === 'q') this.abilityQueued = true;
       if (key === 'e') this.interactQueued = true;
@@ -30,21 +32,27 @@ export class Controls {
     window.addEventListener('blur', () => this.keys.clear());
 
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch') return;
-      this.dragging = true; this.lastPointer.x = e.clientX; this.lastPointer.y = e.clientY;
+      if (e.button !== 0 || !['mouse', 'touch', 'pen'].includes(e.pointerType)) return;
+      this.dragging = true; this.pointerId = e.pointerId;
+      this.lastPointer.x = e.clientX; this.lastPointer.y = e.clientY;
       this.canvas.setPointerCapture?.(e.pointerId);
+      e.preventDefault();
     });
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!this.dragging) return;
+      if (!this.dragging || e.pointerId !== this.pointerId) return;
       const dx = e.clientX - this.lastPointer.x;
       const dy = e.clientY - this.lastPointer.y;
       this.cameraYaw -= dx * 0.006 * this.sensitivity;
       this.cameraPitch = Math.max(-0.05, Math.min(0.72, this.cameraPitch + dy * 0.004 * this.sensitivity));
       this.lastPointer.x = e.clientX; this.lastPointer.y = e.clientY;
     });
-    const endDrag = () => { this.dragging = false; };
+    const endDrag = (e) => {
+      if (this.pointerId !== null && e.pointerId !== this.pointerId) return;
+      this.dragging = false; this.pointerId = null;
+    };
     this.canvas.addEventListener('pointerup', endDrag);
     this.canvas.addEventListener('pointercancel', endDrag);
+    this.canvas.addEventListener('lostpointercapture', endDrag);
     this.canvas.addEventListener('wheel', (e) => {
       this.cameraDistance = Math.max(4.2, Math.min(12, this.cameraDistance + Math.sign(e.deltaY) * 0.45));
     }, { passive: true });
@@ -83,7 +91,8 @@ export class Controls {
     x += this.touch.x; y += this.touch.y;
     const length = Math.hypot(x, y);
     if (length > 1) { x /= length; y /= length; }
-    return { x, y, moving: Math.hypot(x, y) > 0.12 };
+    const magnitude = Math.min(1, Math.hypot(x, y));
+    return { x, y, magnitude, moving: magnitude > 0.08 };
   }
 
   consume(name) {
