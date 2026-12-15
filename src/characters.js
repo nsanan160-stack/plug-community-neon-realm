@@ -177,6 +177,19 @@ export function animateHero(hero, delta, movementSpeed = 0, abilityActive = fals
   hero.scale.setScalar(baseScale * pulse);
 }
 
+
+const sharedHeroGeometry = new Set([sphere, cylinder]);
+
+export function disposeHero(hero) {
+  if (!hero) return;
+  hero.traverse((object) => {
+    if (!object.isMesh) return;
+    if (object.geometry && !sharedHeroGeometry.has(object.geometry)) object.geometry.dispose();
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    materials.forEach((material) => material?.dispose?.());
+  });
+}
+
 export function makeToken() {
   const group = new THREE.Group();
   const gold = new THREE.MeshStandardMaterial({ color: 0xf7d47b, emissive: 0xe8a83b, emissiveIntensity: 1.6, metalness: 0.72, roughness: 0.22 });
